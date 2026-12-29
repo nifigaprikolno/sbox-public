@@ -4,6 +4,7 @@
 // Compute ray tracing against a Sandbox.Rendering.Bvh, bound with Bvh.Bind. Works in any stage, without RayQuery.
 
 #define BVH_TIE 0.01
+#define BVH_EDGE_EPSILON 1e-5
 
 struct BvhNode
 {
@@ -100,7 +101,7 @@ struct Bvh
                 const bool bFront = flDeterminant > 0.0;
                 const float flLimit = ( !bFound || bFront == bFacing ) ? hit.Distance : hit.Distance + ( bFront ? BVH_TIE : -BVH_TIE );
 
-                if ( u < 0.0 || v < 0.0 || u + v > 1.0 || flDistance <= 0.0 || flDistance >= flLimit )
+                if ( u < -BVH_EDGE_EPSILON || v < -BVH_EDGE_EPSILON || u + v > 1.0 + BVH_EDGE_EPSILON || flDistance <= 0.0 || flDistance >= flLimit )
                     continue;
 
                 hit.Distance = flDistance;
