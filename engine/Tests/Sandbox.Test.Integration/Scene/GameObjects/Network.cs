@@ -1808,6 +1808,67 @@ public class NetworkTest
 		Assert.AreEqual( expectedFaces, clientMesh.Mesh.FaceHandles.Count(), "Mesh geometry did not survive the snapshot" );
 	}
 
+	/// <summary>
+	/// Nearly every fragment of a compiled scene has an identity transform, and writing them all out made up much of
+	/// a large scene's join snapshot. They're left out, and the client still gets the same fragments in the same
+	/// order, from this snapshot or from one with every transform written.
+	/// </summary>
+	[TestMethod]
+	public async Task JoinSnapshotLeavesOutIdentityFragmentTransforms()
+	{
+		using var scope = new Scene().Push();
+		using var peers = new ClientAndHost( TypeLibrary );
+		peers.BecomeHost();
+
+		var fragments = Enumerable.Range( 0, 64 )
+			.Select( i => new AggregateFragmentInfo( new BBox( new Vector3( i, 0, 0 ), new Vector3( i + 32, 32, 32 ) ) ) )
+			.ToList();
+
+		// Moved, turned and scaled, close enough to identity for == to say it is, and zero scale
+		var transforms = new Dictionary<int, Transform>
+		{
+			[5] = new Transform( new Vector3( 100, -20, 3.5f ) ),
+			[20] = new Transform( Vector3.Zero, new Rotation( 0, 0, 1, 0 ), new Vector3( 1, 2, 3 ) ),
+			[41] = new Transform( new Vector3( 0.00001f, 0, 0 ) ),
+			[63] = default,
+		};
+		foreach ( var (i, transform) in transforms )
+			fragments[i] = fragments[i] with { LocalTransform = transform };
+
+		var go = new GameObject( "Compiled geometry" );
+		go.Components.Create<AggregateRenderer>().Fragments = fragments;
+		var id = go.Id;
+
+		var snapshot = SnapshotMsg.Create();
+		SceneNetworkSystem.Instance.GetSnapshot( peers.Client, ref snapshot );
+
+		var sceneJson = JsonNode.Parse( snapshot.SceneData );
+		var written = sceneJson["GameObjects"].AsArray().Single( x => (Guid)x["__guid"] == id )["Components"].AsArray().Single()["Fragments"].AsArray();
+		Assert.AreEqual( fragments.Count, written.Count );
+		for ( int i = 0; i < written.Count; i++ )
+			Assert.AreEqual( transforms.ContainsKey( i ), written[i].AsObject().ContainsKey( "LocalTransform" ), $"Fragment {i} has its transform written: {written[i].ToJsonString()}" );
+
+		// The same scene as it used to be written, and still is in scenes already compiled
+		foreach ( var fragment in written )
+		{
+			if ( !fragment.AsObject().ContainsKey( "LocalTransform" ) )
+				fragment["LocalTransform"] = JsonNode.Parse( """{"Position":"0,0,0","Scale":"1,1,1","Rotation":"0,0,0,1"}""" );
+		}
+		var oldSnapshot = snapshot;
+		oldSnapshot.SceneData = sceneJson.ToJsonString();
+		Assert.IsTrue( snapshot.SceneData.Length < oldSnapshot.SceneData.Length, $"{snapshot.SceneData.Length} characters, {oldSnapshot.SceneData.Length} with every transform" );
+
+		peers.BecomeClient();
+		foreach ( var received in new[] { snapshot, oldSnapshot } )
+		{
+			await SceneNetworkSystem.Instance.SetSnapshotAsync( received );
+
+			var renderer = Game.ActiveScene.Directory.FindByGuid( id )?.Components.Get<AggregateRenderer>();
+			Assert.IsNotNull( renderer, "The client has the compiled geometry" );
+			CollectionAssert.AreEqual( fragments, renderer.Fragments, "The client has the host's fragments" );
+		}
+	}
+
 	private static PolygonMesh CreateQuadMesh()
 	{
 		var mesh = new PolygonMesh();
@@ -2361,6 +2422,127 @@ public class NetworkTest
 
 	private static int CreateMsgCount( TestConnection connection )
 		=> connection.Messages.Count( m => m.Payload is ObjectCreateMsg );
+
+	/// <summary>
+	/// Cloning a prefab of props under a networked object builds their procedural components without
+	/// refreshing the network root for each one - each refresh snapshots the whole root (sbox-public #1304).
+	/// Changing a prop's model once it's cloned still networks the updated components.
+	/// </summary>
+	[TestMethod]
+	public void PropPrefabClonedUnderNetworkedObjectDoesNotRefreshRoot()
+	{
+		using var scope = new Scene().Push();
+		using var clientAndHost = new ClientAndHost( TypeLibrary );
+		clientAndHost.BecomeHost();
+
+		var arrow = Model.Load( "models/arrow.vmdl" );
+
+		// Disabled, so the props never build their procedural components and the prefab has none of them
+		var template = new GameObject( false );
+		for ( int i = 0; i < 4; i++ )
+			new GameObject( template ).Components.Create<Prop>().Model = arrow;
+
+		Assert.AreEqual( 0, template.GetComponentsInChildren<ModelRenderer>( true ).Count(), "The prefab shouldn't carry procedural components" );
+
+		using var prefab = Helpers.RegisterPrefabFromJson( "prop_refresh_1304.prefab", template.Serialize().ToJsonString() );
+		template.DestroyImmediate();
+
+		var root = new GameObject();
+		root.NetworkSpawn();
+		clientAndHost.Client.Messages.Clear();
+
+		var clone = GameObject.Clone( "prop_refresh_1304.prefab", global::Transform.Zero, root );
+
+		var props = clone.GetComponentsInChildren<Prop>().ToArray();
+		Assert.AreEqual( 4, props.Length );
+		foreach ( var prop in props )
+		{
+			Assert.AreEqual( arrow, prop.Components.Get<ModelRenderer>()?.Model, "Cloned prop should build its renderer" );
+			Assert.IsNotNull( prop.Components.Get<ModelCollider>(), "Cloned prop should build its collider" );
+			Assert.IsNotNull( prop.Components.Get<Rigidbody>(), "Cloned prop should build its rigidbody" );
+		}
+
+		Assert.AreEqual( 0, PropRefreshMsgCount( clientAndHost.Client ), "Cloning props under a networked object refreshed the root" );
+
+		// Once cloned, a prop that changes its components under the networked object still networks them
+		var changed = props[0];
+		changed.Model = Model.Load( "models/dev/box.vmdl" );
+
+		var rendererRefreshed = clientAndHost.Client.Messages
+			.Select( m => m.Payload )
+			.OfType<ObjectRefreshComponentMsg>()
+			.Where( m => m.GameObjectId == changed.GameObject.Id )
+			.Select( m => JsonNode.Parse( m.JsonData ) )
+			.Any( json => json?["__type"]?.ToString().EndsWith( "ModelRenderer" ) == true
+				&& json["Model"]?.ToString().Contains( "models/dev/box" ) == true );
+
+		Assert.IsTrue( rendererRefreshed, "The changed prop's renderer with its new model should reach the client" );
+	}
+
+	/// <summary>
+	/// A clone that spawns itself in OnAwake is sent before its prop has built anything, so the prop's
+	/// components have to follow.
+	/// </summary>
+	[TestMethod]
+	public void PropCloneSpawnedInOnAwakeNetworksItsComponents()
+	{
+		using var scope = new Scene().Push();
+		using var clientAndHost = new ClientAndHost( TypeLibrary );
+		clientAndHost.BecomeHost();
+
+		var template = new GameObject( false );
+		template.Components.Create<SpawnOnAwake>();
+		template.Components.Create<Prop>().Model = Model.Load( "models/arrow.vmdl" );
+		clientAndHost.Client.Messages.Clear();
+
+		var clone = template.Clone( global::Transform.Zero );
+
+		Assert.IsTrue( clone.IsNetworkRoot, "The clone should have spawned itself" );
+		Assert.AreEqual( 1, CreateMsgCount( clientAndHost.Client ) );
+		AssertRendererRefreshed( clientAndHost.Client, clone );
+	}
+
+	/// <summary>
+	/// A prop added to an object that's already networked sends its components when it's first enabled.
+	/// </summary>
+	[TestMethod]
+	public void PropEnabledOnNetworkedChildNetworksItsComponents()
+	{
+		using var scope = new Scene().Push();
+		using var clientAndHost = new ClientAndHost( TypeLibrary );
+		clientAndHost.BecomeHost();
+
+		var root = new GameObject();
+		var child = new GameObject( root );
+		root.NetworkSpawn();
+
+		var prop = child.Components.Create<Prop>( false );
+		prop.Model = Model.Load( "models/arrow.vmdl" );
+		clientAndHost.Client.Messages.Clear();
+
+		prop.Enabled = true;
+
+		AssertRendererRefreshed( clientAndHost.Client, child );
+	}
+
+	private static void AssertRendererRefreshed( TestConnection connection, GameObject go )
+	{
+		var refreshed = connection.Messages
+			.Select( m => m.Payload )
+			.OfType<ObjectRefreshComponentMsg>()
+			.Where( m => m.GameObjectId == go.Id )
+			.Any( m => JsonNode.Parse( m.JsonData )?["__type"]?.ToString().EndsWith( "ModelRenderer" ) == true );
+
+		Assert.IsTrue( refreshed, "The prop's renderer should reach the client" );
+	}
+
+	private class SpawnOnAwake : Component
+	{
+		protected override void OnAwake() => GameObject.NetworkSpawn();
+	}
+
+	private static int PropRefreshMsgCount( TestConnection connection )
+		=> connection.Messages.Count( m => m.Payload is ObjectRefreshComponentMsg or ObjectDestroyComponentMsg or ObjectRefreshMsg );
 
 	private class VisibilityController : Component, Component.INetworkVisible
 	{
