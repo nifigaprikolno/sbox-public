@@ -186,6 +186,56 @@ internal sealed partial class WorldRender : ISceneWorldRender, IAttributeSource,
 
 			models.Clear();
 		}
+
+		while ( World.Count > 0 )
+		{
+			var obj = World.Objects[World.Count - 1];
+			if ( obj is MeshObject mesh )
+			{
+				mesh.AttributesFrom = null;
+				mesh.Callbacks = null;
+				mesh.MorphSource = null;
+				mesh.LightmapAttributes = null;
+			}
+			else if ( obj is AggregateObject aggregate )
+			{
+				aggregate.LightmapAttributes = null;
+			}
+
+			World.Remove( obj );
+		}
+
+		World.LightProbeVolumes.Clear();
+
+		lock ( gate )
+		{
+			made.Clear();
+			making.Clear();
+			gone.Clear();
+			going.Clear();
+			later.Clear();
+			writing.Clear();
+			deletedFrames.Clear();
+		}
+
+		lingering.Clear();
+		undrawn.Clear();
+		suns.Clear();
+		attributed.Clear();
+		sharing.Clear();
+		shareable.Clear();
+		System.Array.Clear( reportedExtras );
+		lightProbes.Clear();
+		aggregateProbes.Clear();
+		probesByHandshake.Clear();
+		modelWaiters.Clear();
+		failedWaiters.Clear();
+		textureWaits.Clear();
+		pendingTextures.Clear();
+		remake.Clear();
+		reloadCheck.Clear();
+		this.held.Clear();
+		idle.Clear();
 	}
 
 	/// <summary>

@@ -119,6 +119,7 @@ public partial class BaseChair : Component, Component.IPressable, Component.IDam
 
 		player.GameObject.SetParent( seatPos, false );
 		player.GameObject.LocalTransform = global::Transform.Zero;
+		player.ChooseBestMoveMode();
 	}
 
 	/// <summary>
@@ -182,6 +183,8 @@ public partial class BaseChair : Component, Component.IPressable, Component.IDam
 			player.EyeAngles = WorldRotation * player.EyeAngles;
 			player.Transform.ClearInterpolation();
 		}
+
+		player.ChooseBestMoveMode();
 	}
 
 	/// <summary>

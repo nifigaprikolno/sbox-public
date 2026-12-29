@@ -8,7 +8,7 @@ public sealed partial class PlayerController : Component
 
 	readonly List<MoveMode> _moveModes = new();
 
-	void ChooseBestMoveMode()
+	internal void ChooseBestMoveMode()
 	{
 		_moveModes.Clear();
 		Components.GetAll( _moveModes, FindMode.EnabledInSelf );

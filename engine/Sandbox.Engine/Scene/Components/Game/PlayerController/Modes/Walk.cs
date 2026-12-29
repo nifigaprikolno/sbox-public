@@ -213,7 +213,7 @@ public partial class MoveModeWalk : MoveMode
 
 	public override void PrePhysicsStep()
 	{
-		if ( !Controller.Body.MotionEnabled ) return;
+		if ( !Controller.Body.MotionEnabled || Controller.Body.PhysicsBody is not { IsValid: true } ) return;
 
 		base.PrePhysicsStep();
 
@@ -232,7 +232,7 @@ public partial class MoveModeWalk : MoveMode
 
 	public override void PostPhysicsStep()
 	{
-		if ( !Controller.Body.MotionEnabled ) return;
+		if ( !Controller.Body.MotionEnabled || Controller.Body.PhysicsBody is not { IsValid: true } ) return;
 
 		base.PostPhysicsStep();
 		FinishStaticMove();

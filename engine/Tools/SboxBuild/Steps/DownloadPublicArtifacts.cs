@@ -138,9 +138,12 @@ internal class DownloadPublicArtifacts( bool nativeBinariesOnly = false, bool sh
 
 	private static bool IsLauncher( string path ) => path is "game/sbox-launcher" or "game/sbox-launcher.exe";
 
+	private static bool IsLinuxExecutable( string path ) =>
+		path is "game/sbox-launcher" or "game/bin/linuxsteamrt64/resourcecompiler" or "game/bin/linuxsteamrtarm64/resourcecompiler";
+
 	private static void SetLauncherExecutable( string artifactPath, string destination )
 	{
-		if ( OperatingSystem.IsLinux() && artifactPath == "game/sbox-launcher" && File.Exists( destination ) )
+		if ( OperatingSystem.IsLinux() && IsLinuxExecutable( artifactPath ) && File.Exists( destination ) )
 			File.SetUnixFileMode( destination, File.GetUnixFileMode( destination ) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute );
 	}
 

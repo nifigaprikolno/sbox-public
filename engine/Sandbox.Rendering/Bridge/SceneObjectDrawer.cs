@@ -18,6 +18,16 @@ internal sealed class SceneObjectDrawer
 	/// </summary>
 	public List<WorldRender> ExtraWorlds { get; } = new();
 
+	/// <summary>
+	/// Stop holding <paramref name="render"/> once its world is deleted.
+	/// </summary>
+	public void Forget( WorldRender render )
+	{
+		if ( render is null ) return;
+		if ( Render == render ) Render = null;
+		ExtraWorlds.Remove( render );
+	}
+
 	RenderObject Find( SceneObject sceneObject )
 	{
 		if ( Render?.Find( sceneObject ) is { } found ) return found;

@@ -16,7 +16,7 @@ internal sealed partial class BorealisVulkanRenderBackend
 	/// </summary>
 	internal void HandOverFrame( BorealisVulkanWindow window )
 	{
-		if ( !followsFrames || !BorealisVulkanFrameThread.Enabled || lendNext is not null || gpu.IsLost ) return;
+		if ( !followsFrames || !BorealisVulkanFrameThread.Enabled || lendNext is not null || inUploads || gpu.IsLost ) return;
 		JoinFrameThread();
 
 		var next = Application.FrameCount + 1;
@@ -36,7 +36,7 @@ internal sealed partial class BorealisVulkanRenderBackend
 	/// </summary>
 	internal bool HandOverRenderFrame( BorealisVulkanWindow window, Action draw )
 	{
-		if ( !followsFrames || !BorealisVulkanFrameThread.Draws || lendNext is not null || gpu.IsLost || list is not null ) return false;
+		if ( !followsFrames || !BorealisVulkanFrameThread.Draws || lendNext is not null || inUploads || gpu.IsLost || list is not null ) return false;
 		JoinFrameThread();
 
 		// Replay staged writes before submitting uploads for the next frame.
@@ -215,7 +215,7 @@ internal sealed partial class BorealisVulkanRenderBackend
 				var write = staged[done];
 				if ( write.Work is { } work )
 				{
-					if ( list is not null || lendNext is not null || Graphics.IsActive ) break;
+					if ( list is not null || lendNext is not null || inUploads || Graphics.IsActive ) break;
 					try
 					{
 						work();

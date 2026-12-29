@@ -551,10 +551,17 @@ public partial class SoundHandle : IValid, IDisposable
 	{
 		_tickList.Clear();
 		_tickList.AddRange( active );
-		foreach ( var handle in _tickList )
+		try
 		{
-			if ( mixer is not null && handle.TargetMixer != mixer ) continue;
-			if ( handle.IsValid ) handle.Stop( fade );
+			foreach ( var handle in _tickList )
+			{
+				if ( mixer is not null && handle.TargetMixer != mixer ) continue;
+				if ( handle.IsValid ) handle.Stop( fade );
+			}
+		}
+		finally
+		{
+			_tickList.Clear();
 		}
 	}
 
@@ -565,10 +572,17 @@ public partial class SoundHandle : IValid, IDisposable
 		_tickList.AddRange( active );
 		active.Clear();
 
-		foreach ( var handle in _tickList )
+		try
 		{
-			if ( !handle.IsValid ) continue;
-			handle.Dispose();
+			foreach ( var handle in _tickList )
+			{
+				if ( !handle.IsValid ) continue;
+				handle.Dispose();
+			}
+		}
+		finally
+		{
+			_tickList.Clear();
 		}
 	}
 
@@ -576,10 +590,17 @@ public partial class SoundHandle : IValid, IDisposable
 	{
 		_tickList.Clear();
 		_tickList.AddRange( active );
-		foreach ( var handle in _tickList )
+		try
 		{
-			if ( handle.Parent != parent ) continue;
-			if ( handle.IsValid ) handle.Stop( fade );
+			foreach ( var handle in _tickList )
+			{
+				if ( handle.Parent != parent ) continue;
+				if ( handle.IsValid ) handle.Stop( fade );
+			}
+		}
+		finally
+		{
+			_tickList.Clear();
 		}
 	}
 
@@ -591,13 +612,20 @@ public partial class SoundHandle : IValid, IDisposable
 
 		_tickList.Clear();
 		_tickList.AddRange( active );
-		foreach ( var handle in _tickList )
+		try
 		{
-			if ( handle.SoundFile != file ) continue;
-			if ( !handle.IsValid ) continue;
+			foreach ( var handle in _tickList )
+			{
+				if ( handle.SoundFile != file ) continue;
+				if ( !handle.IsValid ) continue;
 
-			handle.Dispose();
-			disposedAny = true;
+				handle.Dispose();
+				disposedAny = true;
+			}
+		}
+		finally
+		{
+			_tickList.Clear();
 		}
 
 		// Draining takes the mix lock, so only pay for it when something was playing

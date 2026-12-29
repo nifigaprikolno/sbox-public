@@ -208,6 +208,18 @@ internal sealed partial class SceneBridge : ISceneRenderer
 		}
 
 		FreeExtras();
+		ForgetCaptureWorld( world, render );
+		if ( render is not null )
+		{
+			foreach ( var (_, states) in views )
+			{
+				states.Main?.Drawer.Forget( render );
+				if ( states.Captures is { } captures )
+				{
+					foreach ( var capture in captures ) capture.Drawer.Forget( render );
+				}
+			}
+		}
 		render?.Dispose();
 	}
 

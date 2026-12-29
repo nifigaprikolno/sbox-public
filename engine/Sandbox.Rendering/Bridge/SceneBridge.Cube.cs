@@ -507,6 +507,38 @@ internal sealed partial class SceneBridge
 		captureShadows = null;
 	}
 
+	void ForgetCaptureWorld( SceneWorld world, WorldRender render )
+	{
+		for ( int i = 0; i < captureFaces.Length; i++ )
+		{
+			if ( captureFaces[i] is not { } state ) continue;
+			state.Drawer.Forget( render );
+			if ( render is not null && state.System.Transforms.World == render.World )
+				state.System.Transforms.World = null;
+		}
+
+		if ( spread?.Camera.World == world )
+		{
+			FinishLeftFace();
+			EndSpreadCapture();
+		}
+
+		var queued = queuedSpreads.Count;
+		for ( int i = 0; i < queued; i++ )
+		{
+			var next = queuedSpreads.Dequeue();
+			if ( next.Camera.World == world )
+			{
+				next.Camera.World = null;
+				spreadCameras.Push( next.Camera );
+			}
+			else
+			{
+				queuedSpreads.Enqueue( next );
+			}
+		}
+	}
+
 	/// <summary>
 	/// Captures are still to come (the scene has envmap probes): the capture faces stay made rather than being freed as idle,
 	/// so the next capture doesn't make their render systems and targets again (the driver's allocations, a few milliseconds a
@@ -514,7 +546,7 @@ internal sealed partial class SceneBridge
 	/// </summary>
 	internal void KeepCaptures()
 	{
-		if ( lastCaptureFace == 0 ) return;
+		if ( lastCaptureFace == 0 || !captureWorld.IsValid() ) return;
 		lastCaptureFace = Application.FrameCount;
 		lastCaptureFaceTicks = System.Diagnostics.Stopwatch.GetTimestamp();
 	}

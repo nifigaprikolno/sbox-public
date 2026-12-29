@@ -186,6 +186,7 @@ public partial class MoveModeWalk
 		if ( !_physicsStep || Controller.IsProxy ) return;
 
 		var body = Controller.Body;
+		if ( body?.PhysicsBody is not { IsValid: true } ) return;
 		var end = body.PhysicsBody.Position;
 		var start = _movementStart;
 		// Correct static penetration without replacing contact impulses.

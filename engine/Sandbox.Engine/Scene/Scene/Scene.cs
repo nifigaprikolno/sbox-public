@@ -206,6 +206,7 @@ public partial class Scene : GameObject
 
 	internal virtual void DestroyInternal()
 	{
+		if ( _destroyed ) return;
 		// A frame the render thread draws may be this scene's: it's drawn before the scene goes
 		if ( ThreadSafe.IsMainThread && !ThreadSafe.IsRenderThread ) BorealisVulkanRenderBackend.JoinRenderThread();
 		_all.Remove( this );

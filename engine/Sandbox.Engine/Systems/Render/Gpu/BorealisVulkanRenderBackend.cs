@@ -479,7 +479,7 @@ internal sealed partial class BorealisVulkanRenderBackend : RenderBackend, IDisp
 		BorealisVulkanDeviceLost.Check( gpu );
 		if ( !followsFrames ) return;
 		if ( ForceFaultFrame > 0 && !forcedFault && (ulong)Application.FrameCount >= ForceFaultFrame ) ForceFault();
-		if ( lendNext is not null && !Overlapping ) return;
+		if ( (lendNext is not null || inUploads) && !Overlapping ) return;
 
 		JoinFrameThread();
 		if ( frame >= Application.FrameCount ) return;
@@ -976,8 +976,19 @@ internal sealed partial class BorealisVulkanRenderBackend : RenderBackend, IDisp
 		TrackWorkerTextures();
 		WriteWorkerUpdates();
 		WriteSheets();
-		// A block recording into the list of uploads (BeginUpdateWork) goes in it, not after it
-		if ( !inUploads ) SubmitUploads();
+		// A block recording into the list of uploads (BeginUpdateWork) goes in it, not after it. Acquire the live upload
+		// list here because WriteWorkerUpdates or WriteSheets may have submitted an earlier list to clear a new backing.
+		if ( inUploads )
+		{
+			var into = UploadList();
+			into.Barrier( PipelineStage.AllCommands, MemoryAccess.MemoryWrite, PipelineStage.AllCommands, MemoryAccess.MemoryRead | MemoryAccess.MemoryWrite );
+			written.Clear();
+			lendNext = into;
+		}
+		else
+		{
+			SubmitUploads();
+		}
 		PollReadbacks();
 		lent = lendNext is not null;
 		list = lendNext ?? gpu.BeginCommandList( QueueType.Graphics, "Graphics block" );
@@ -1235,12 +1246,9 @@ internal sealed partial class BorealisVulkanRenderBackend : RenderBackend, IDisp
 	internal override Graphics.Scope BeginUpdateWork()
 	{
 		FromMain();
-		if ( list is not null || lendNext is not null || !ThreadSafe.IsMainThread ) return Graphics.Scope.CreateOn( this );
+		if ( list is not null || lendNext is not null || inUploads || !ThreadSafe.IsMainThread ) return Graphics.Scope.CreateOn( this );
 
-		var into = UploadList();
-		into.Barrier( PipelineStage.AllCommands, MemoryAccess.MemoryWrite, PipelineStage.AllCommands, MemoryAccess.MemoryRead | MemoryAccess.MemoryWrite );
-		written.Clear();
-		lendNext = into;
+		UploadList();
 		inUploads = true;
 		UpdateWorkRecorded++;
 		try
@@ -1559,7 +1567,7 @@ internal sealed partial class BorealisVulkanRenderBackend : RenderBackend, IDisp
 			case GpuBuffer buffer when buffers.TryGetValue( buffer, out var backing ):
 				backingsVersion++;
 				// Writes waiting for the next block may name it: submit them first, so it's freed after they've run
-				SubmitUploads();
+				if ( !ReferenceEquals( list, uploads ) ) SubmitUploads();
 				ForgetCounter( buffer );
 				buffers.Remove( buffer );
 				backing.Collected = null;

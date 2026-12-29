@@ -164,7 +164,17 @@ public partial class GameObject : IValid
 	internal virtual void Clear( bool includeSaved )
 	{
 		// Delete all components (this might create new children)
-		Components.ForEach( "OnDestroy", true, c => c.Destroy() );
+		while ( Components.Count > 0 )
+		{
+			var countBefore = Components.Count;
+			using ( CallbackBatch.Batch() )
+			{
+				Components.ForEach( "OnDestroy", true, c => c.Destroy() );
+			}
+			Components.RemoveNull();
+			if ( Components.Count >= countBefore )
+				break;
+		}
 
 		// First delete all of the children
 		ForEachChild( "Children", true, c =>
