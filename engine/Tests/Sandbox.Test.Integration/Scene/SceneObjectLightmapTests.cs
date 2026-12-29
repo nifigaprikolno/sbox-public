@@ -15,10 +15,12 @@ public class SceneObjectLightmapTests
 	}
 
 	[TestMethod]
+	[TestCategory( ResourceTests.ResourceHostMode.ToolsMode )]
 	[DataRow( false )]
 	[DataRow( true )]
 	public void LightmappedModelRendererCanBePicked( bool transformed )
 	{
+		ResourceTests.ResourceHostMode.RequireToolsMode();
 		TestGraphics.Require();
 
 		var scene = new Scene();
