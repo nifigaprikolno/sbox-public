@@ -4,7 +4,6 @@
 // Compute ray tracing against a Sandbox.Rendering.Bvh, bound with Bvh.Bind. Works in any stage, without RayQuery.
 
 #define BVH_TIE 0.01
-#define BVH_EDGE_EPSILON 1e-5
 
 struct BvhNode
 {
@@ -45,10 +44,11 @@ struct Bvh
         hit.Normal = float3( 0.0, 0.0, 0.0 );
         hit.Barycentrics = float2( 0.0, 0.0 );
 
-        if ( !all( isfinite( vOrigin ) ) || !all( isfinite( vDirection ) ) )
+        if ( !all( isfinite( vOrigin ) ) || !all( isfinite( vDirection ) ) || dot( vDirection, vDirection ) <= 0.0 )
             return false;
 
-        const float3 vInverse = 1.0 / vDirection;
+        const float3 vSafeDir = select( abs( vDirection ) > 1e-20, vDirection, select( vDirection >= 0.0, float3( 1e-20, 1e-20, 1e-20 ), float3( -1e-20, -1e-20, -1e-20 ) ) );
+        const float3 vInverse = 1.0 / vSafeDir;
         bool bFound = false;
         bool bFacing = false;
 
@@ -101,13 +101,19 @@ struct Bvh
                 const bool bFront = flDeterminant > 0.0;
                 const float flLimit = ( !bFound || bFront == bFacing ) ? hit.Distance : hit.Distance + ( bFront ? BVH_TIE : -BVH_TIE );
 
-                if ( u < -BVH_EDGE_EPSILON || v < -BVH_EDGE_EPSILON || u + v > 1.0 + BVH_EDGE_EPSILON || flDistance <= 0.0 || flDistance >= flLimit )
+                const float flMaxEdgeSq = max( max( dot( tri.AB, tri.AB ), dot( tri.AC, tri.AC ) ), 1e-12 );
+                const float flEdgeEps = clamp( 2e-3 * rsqrt( flMaxEdgeSq ), 1e-6, 1e-4 );
+                if ( u < -flEdgeEps || v < -flEdgeEps || u + v > 1.0 + flEdgeEps || flDistance <= 0.0 || flDistance >= flLimit )
                     continue;
 
                 hit.Distance = flDistance;
                 hit.Id = tri.Id;
                 hit.Normal = normalize( cross( tri.AB, tri.AC ) );
-                hit.Barycentrics = float2( u, v );
+                float2 vBary = max( float2( u, v ), float2( 0.0, 0.0 ) );
+                const float flBarySum = vBary.x + vBary.y;
+                if ( flBarySum > 1.0 )
+                    vBary /= flBarySum;
+                hit.Barycentrics = vBary;
                 bFound = true;
                 bFacing = bFront;
             }
