@@ -184,10 +184,13 @@ public class BakedLightmapTests : GpuTest
 		if ( coreDir is not null && System.IO.File.Exists( System.IO.Path.Combine( coreDir, "standard.shader_c" ) ) )
 		{
 			Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "standard.shader_c" ) ), "standard.shader_c" ) );
+			Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "foliage.shader_c" ) ), "foliage.shader_c" ) );
+			Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "water.shader_c" ) ), "water.shader_c" ) );
 			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "eyeball_surface.shader_c" ) ), "eyeball_surface.shader_c" ) );
 			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "water_surface.shader_c" ) ), "water_surface.shader_c" ) );
+			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "terrain_surface.shader_c" ) ), "terrain_surface.shader_c" ) );
+			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "terrain.shader_c" ) ), "terrain.shader_c" ) );
 			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "unlit.shader_c" ) ), "unlit.shader_c" ) );
-			Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "terrain.shader_c" ) ), "terrain.shader_c" ) );
 		}
 	}
 

@@ -237,7 +237,7 @@ internal static class LightmapGeometry
 		var compiledPath = files.FileExists( rawCompiled ) ? rawCompiled : $"{normalizedSource}_c";
 		if ( files.FileExists( compiledPath ) )
 		{
-			reads = Borealis.Backend.SurfaceShaders.CompiledReadsLightmaps( files.ReadAllBytes( compiledPath ), compiledPath );
+			reads = Borealis.Backend.SurfaceShaders.CompiledReadsLightmaps( files.ReadAllBytes( compiledPath ).ToArray(), compiledPath );
 			return true;
 		}
 
