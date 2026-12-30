@@ -48,6 +48,16 @@ public sealed class Bvh : IDisposable
 	const int LeafSize = 4;
 	const float BoundsEpsilon = 1e-3f;
 
+	static Vector3 PadMins( Vector3 v ) => new(
+		MathF.Min( v.x - BoundsEpsilon, MathF.BitDecrement( MathF.BitDecrement( v.x ) ) ),
+		MathF.Min( v.y - BoundsEpsilon, MathF.BitDecrement( MathF.BitDecrement( v.y ) ) ),
+		MathF.Min( v.z - BoundsEpsilon, MathF.BitDecrement( MathF.BitDecrement( v.z ) ) ) );
+
+	static Vector3 PadMaxs( Vector3 v ) => new(
+		MathF.Max( v.x + BoundsEpsilon, MathF.BitIncrement( MathF.BitIncrement( v.x ) ) ),
+		MathF.Max( v.y + BoundsEpsilon, MathF.BitIncrement( MathF.BitIncrement( v.y ) ) ),
+		MathF.Max( v.z + BoundsEpsilon, MathF.BitIncrement( MathF.BitIncrement( v.z ) ) ) );
+
 	readonly List<Node> nodes;
 	readonly Triangle[] triangles;
 
@@ -103,7 +113,7 @@ public sealed class Bvh : IDisposable
 		}
 
 		if ( count <= LeafSize )
-			return [new Node { Mins = mins - BoundsEpsilon, Maxs = maxs + BoundsEpsilon, Leaf = first << 3 | count, Skip = 1 }];
+			return [new Node { Mins = PadMins( mins ), Maxs = PadMaxs( maxs ), Leaf = first << 3 | count, Skip = 1 }];
 
 		var (axis, plane) = Split( source, centroids, order, first, count, centroidMins, centroidMaxs - centroidMins );
 		var half = count / 2;
@@ -128,7 +138,7 @@ public sealed class Bvh : IDisposable
 		else
 			(left, right) = (Build( source, centroids, order, first, half ), Build( source, centroids, order, first + half, count - half ));
 
-		var nodes = new List<Node>( 1 + left.Count + right.Count ) { new Node { Mins = mins - BoundsEpsilon, Maxs = maxs + BoundsEpsilon, Leaf = -1, Skip = 1 + left.Count + right.Count } };
+		var nodes = new List<Node>( 1 + left.Count + right.Count ) { new Node { Mins = PadMins( mins ), Maxs = PadMaxs( maxs ), Leaf = -1, Skip = 1 + left.Count + right.Count } };
 		nodes.AddRange( left );
 		nodes.AddRange( right );
 		return nodes;
