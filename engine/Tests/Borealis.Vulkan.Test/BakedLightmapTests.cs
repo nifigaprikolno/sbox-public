@@ -85,5 +85,111 @@ public class BakedLightmapTests : GpuTest
 		Assert.IsFalse( SurfaceShaders.ReadsLightmaps( null ) );
 	}
 
+	[TestMethod]
+	public void CustomSurfacesReadLightmapsWhenLit()
+	{
+		const string litSurface = """
+			public struct LitSurface : ISurface
+			{
+				public void Evaluate( SurfaceInput i, inout SurfaceOutput o )
+				{
+					o.Albedo = 0.5;
+				}
+			}
+			""";
+		const string shadeSurface = """
+			public struct ShadeSurface : ISurface
+			{
+				public void Evaluate( SurfaceInput i, inout SurfaceOutput o )
+				{
+					o.Albedo = 0.5;
+				}
+				public float4 Shade<L : ISurfaceLighting>( SurfaceInput i, L lighting, inout SurfaceOutput o )
+				{
+					return 1;
+				}
+			}
+			""";
+		const string unlitSurface = """
+			public struct UnlitSurface : ISurface
+			{
+				public void Evaluate( SurfaceInput i, inout SurfaceOutput o )
+				{
+					o.Unlit = true;
+				}
+			}
+			""";
+		const string vertexStageSurface = """
+			public struct BuildVertexSurface : ISurface
+			{
+				public void Evaluate( SurfaceInput i, inout SurfaceOutput o )
+				{
+					o.Albedo = 0.5;
+				}
+				public SurfaceVertex BuildVertex( VertexInput v, VertexStageInput s, out Varyings values )
+				{
+					values = {};
+					return {};
+				}
+			}
+			""";
+		const string shadeLayersSurface = """
+			public struct ShadeLayersSurface : ISurface
+			{
+				public void Evaluate( SurfaceInput i, inout SurfaceOutput o )
+				{
+					o.Albedo = 0.5;
+				}
+				public float3 ShadeLayers<L : ILayerLighting>( SurfaceInput i, L lighting, inout SurfaceOutput o )
+				{
+					return 1;
+				}
+			}
+			""";
+		const string rawShader = """
+			[shader( "vertex" )] float4 MainVs() : SV_Position { return 0; }
+			[shader( "pixel" )] float4 MainPs() : SV_Target0 { return 1; }
+			""";
+
+		Assert.IsTrue( SurfaceShaders.SourceReadsLightmaps( litSurface ) );
+		Assert.IsTrue( SurfaceShaders.SourceReadsLightmaps( shadeSurface ) );
+		Assert.IsFalse( SurfaceShaders.SourceReadsLightmaps( unlitSurface ) );
+		Assert.IsFalse( SurfaceShaders.SourceReadsLightmaps( vertexStageSurface ) );
+		Assert.IsFalse( SurfaceShaders.SourceReadsLightmaps( shadeLayersSurface ) );
+		Assert.IsFalse( SurfaceShaders.SourceReadsLightmaps( rawShader ) );
+
+		var pass = new Borealis.Slang.CompiledPass { Name = Borealis.Slang.ShaderPasses.Forward + Borealis.Slang.ShaderPasses.Lightmapped };
+		var passes = new Dictionary<string, Borealis.Slang.CompiledPass> { [pass.Name] = pass };
+		var litMeta = new Borealis.Slang.SurfaceMaterialMetadata
+		{
+			Attributes = [new Dictionary<string, bool> { ["NeedsLightProbe"] = true }]
+		};
+		var unlitMeta = new Borealis.Slang.SurfaceMaterialMetadata
+		{
+			Attributes = [new Dictionary<string, bool> { ["NeedsLightProbe"] = false }]
+		};
+
+		Assert.IsTrue( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "Lit", Tier = Borealis.Slang.ShaderTier.Surface, Passes = passes, Metadata = litMeta } ) );
+		Assert.IsTrue( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "Shade", Tier = Borealis.Slang.ShaderTier.Surface, Hooks = Borealis.Slang.SurfaceHooks.Shade, Passes = passes } ) );
+		Assert.IsFalse( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "ShadeNoProbe", Tier = Borealis.Slang.ShaderTier.Surface, Hooks = Borealis.Slang.SurfaceHooks.Shade, Passes = passes, Metadata = unlitMeta } ) );
+		Assert.IsFalse( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "Unlit", Tier = Borealis.Slang.ShaderTier.Surface, Passes = passes, Metadata = unlitMeta } ) );
+		Assert.IsFalse( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "BuildVertex", Tier = Borealis.Slang.ShaderTier.Surface, Hooks = Borealis.Slang.SurfaceHooks.VertexStage, Passes = passes, Metadata = litMeta } ) );
+		Assert.IsFalse( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "ShadeLayers", Tier = Borealis.Slang.ShaderTier.Surface, Hooks = Borealis.Slang.SurfaceHooks.ShadeLayers, Passes = passes, Metadata = litMeta } ) );
+		Assert.IsFalse( SurfaceShaders.SurfaceReadsLightmaps( new Borealis.Slang.CompiledShader { Name = "Raw", Tier = Borealis.Slang.ShaderTier.Raw, Passes = passes, Metadata = litMeta } ) );
+
+		Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.Text.Encoding.UTF8.GetBytes( "vcs2 D_BAKED_LIGHTING_FROM_LIGHTMAP" ) ) );
+		Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.Text.Encoding.UTF8.GetBytes( "vcs2 no combo" ) ) );
+
+		var coreDir = Environment.GetEnvironmentVariable( "FACEPUNCH_ENGINE" ) is { Length: > 0 } engine ? System.IO.Path.Combine( engine, "core", "shaders" ) : null;
+		if ( coreDir is not null && System.IO.File.Exists( System.IO.Path.Combine( coreDir, "standard.shader_c" ) ) )
+		{
+			Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "standard.shader_c" ) ), "standard.shader_c" ) );
+			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "eyeball_surface.shader_c" ) ), "eyeball_surface.shader_c" ) );
+			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "water_surface.shader_c" ) ), "water_surface.shader_c" ) );
+			Assert.IsFalse( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "unlit.shader_c" ) ), "unlit.shader_c" ) );
+			Assert.IsTrue( SurfaceShaders.CompiledReadsLightmaps( System.IO.File.ReadAllBytes( System.IO.Path.Combine( coreDir, "terrain.shader_c" ) ), "terrain.shader_c" ) );
+		}
+	}
+
 	static byte[] BackendParametersBytes( ShaderParameters attributes, string name ) => ((BackendParameters)attributes).Get( new StringToken( name ) ) as byte[];
 }

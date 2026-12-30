@@ -168,6 +168,65 @@ public sealed partial class SurfaceShaders : IDisposable
 	/// <summary>Core surfaces read baked lightmaps except skin and eye shaders, which receive baked lighting from probes.</summary>
 	internal static bool ReadsLightmaps( string shader ) => !string.IsNullOrEmpty( shader ) && CoreName( shader ) is { } name && name is not ("skin" or "eyeball" or "citizen_eye");
 
+	/// <summary>Whether a Slang surface source module samples baked lightmaps.</summary>
+	internal static bool SourceReadsLightmaps( string source ) =>
+		!string.IsNullOrEmpty( source )
+		&& !ShaderFormat.IsVfxSource( source )
+		&& ShaderDeclaration.Parse( source ) is { Kind: ShaderModuleKind.Surface, Material: { IsSurface: true, Unlit: false } material }
+		&& !material.Methods.Contains( "BuildVertex" )
+		&& !material.Methods.Contains( "ShadeLayers" );
+
+	/// <summary>Whether a compiled <see cref="CompiledShader"/> surface samples baked lightmaps.</summary>
+	internal static bool SurfaceReadsLightmaps( CompiledShader surface )
+	{
+		if ( surface is not { Tier: ShaderTier.Surface } ) return false;
+		if ( (surface.Hooks & (SurfaceHooks.VertexStage | SurfaceHooks.ShadeLayers)) != 0 ) return false;
+		if ( surface.Pass( ShaderPasses.Forward + ShaderPasses.Lightmapped ) is null ) return false;
+
+		if ( surface.Hooks.HasFlag( SurfaceHooks.Shade ) )
+			return surface.Metadata?.Attributes is not { Length: > 0 } shadeMeta
+				|| !shadeMeta.All( a => a.TryGetValue( "NeedsLightProbe", out var probe ) && !probe );
+
+		if ( surface.Metadata?.Attributes is { Length: > 0 } metadata )
+			return metadata.Any( a => a.TryGetValue( "NeedsLightProbe", out var probe ) && probe );
+
+		return surface.Material?.Attributes.Any( a =>
+			a.Name is "Inferred" or "Attribute" or "AttributeIf" or "AttributeOf" or "AttributeExpression"
+			&& a[0] == "NeedsLightProbe"
+			&& !string.Equals( a[1], "false", StringComparison.OrdinalIgnoreCase ) ) == true;
+	}
+
+	/// <summary>Whether a compiled <c>.shader_c</c> archive or legacy VFX binary samples baked lightmaps.</summary>
+	internal static bool CompiledReadsLightmaps( byte[] compiled, string name = null )
+	{
+		if ( compiled is not { Length: >= 4 } ) return false;
+
+		if ( compiled.AsSpan( 0, 4 ).SequenceEqual( "SLGC"u8 ) )
+		{
+			try
+			{
+				var runtime = PrecompiledShaderArchive.Read( compiled, name );
+				if ( runtime.Surface is { } surface ) return SurfaceReadsLightmaps( surface );
+				return runtime.Programs.Any( p =>
+					p.LookupCombos.Any( c => c.Name == "D_BAKED_LIGHTING_FROM_LIGHTMAP" )
+					|| p.DynamicCombos.Any( c => c.Name == "D_BAKED_LIGHTING_FROM_LIGHTMAP" )
+					|| p.StaticCombos.Any( c => c.Name == "D_BAKED_LIGHTING_FROM_LIGHTMAP" ) );
+			}
+			catch ( ShaderVersionException mismatch ) when ( mismatch.ArchiveVersion == 7 )
+			{
+				if ( SlangOutput.Read( compiled ) is { Sources: [var module, ..] } && !string.IsNullOrEmpty( module.Text ) )
+					return SourceReadsLightmaps( module.Text ) || compiled.AsSpan().IndexOf( "D_BAKED_LIGHTING_FROM_LIGHTMAP"u8 ) >= 0;
+				return false;
+			}
+			catch ( Exception e ) when ( e is InvalidDataException or ShaderVersionException )
+			{
+				return false;
+			}
+		}
+
+		return compiled.AsSpan().IndexOf( "D_BAKED_LIGHTING_FROM_LIGHTMAP"u8 ) >= 0;
+	}
+
 	/// <summary>The surface standing in for <paramref name="shader"/>, or null.</summary>
 	internal string ConversionFor( string shader )
 	{
