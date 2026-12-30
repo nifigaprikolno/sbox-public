@@ -315,6 +315,7 @@ internal abstract class RenderBackend : IBufferDevice
 	/// <summary>Give a shader compiled while running to every device (<see cref="ShaderCompiled"/>).</summary>
 	internal static void ShaderCompiledEverywhere( string path, byte[] compiled )
 	{
+		Rendering.LightmapGeometry.ForgetShaders();
 		Default.ShaderCompiled( path, compiled );
 		foreach ( var backend in others )
 		{

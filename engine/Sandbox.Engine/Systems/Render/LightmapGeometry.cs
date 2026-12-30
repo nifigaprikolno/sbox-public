@@ -198,22 +198,59 @@ internal static class LightmapGeometry
 		return builder.Create();
 	}
 
-	static readonly ConcurrentDictionary<string, bool> lightmapShaders = new();
+	static readonly ConcurrentDictionary<string, bool> lightmapShaders = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>
+	/// Drop cached shader lightmap capabilities after a runtime shader compile or hotload.
+	/// </summary>
+	internal static void ForgetShaders() => lightmapShaders.Clear();
 
 	/// <summary>
 	/// Whether a material's shader samples lightmaps. One that doesn't would draw a lightmapped model unlit.
 	/// </summary>
-	public static bool ReadsLightmaps( Material material ) => material?.ShaderName is { Length: > 0 } shader && lightmapShaders.GetOrAdd( shader, ShaderReadsLightmaps );
+	public static bool ReadsLightmaps( Material material )
+	{
+		if ( material?.ShaderName is not { Length: > 0 } shader ) return false;
+		if ( lightmapShaders.TryGetValue( shader, out var cached ) ) return cached;
+		if ( TryShaderReadsLightmaps( shader, out var reads ) ) lightmapShaders[shader] = reads;
+		return reads;
+	}
 
-	static bool ShaderReadsLightmaps( string shader )
+	static bool TryShaderReadsLightmaps( string shader, out bool reads )
 	{
 		// Borealis.Vulkan draws the core shaders as surfaces, which have lightmapped passes but no combo for it
-		if ( Borealis.Backend.SurfaceShaders.ReadsLightmaps( shader ) ) return true;
+		if ( Borealis.Backend.SurfaceShaders.IsCoreSurface( shader ) )
+		{
+			reads = Borealis.Backend.SurfaceShaders.ReadsLightmaps( shader );
+			return true;
+		}
 
-		// Any other: the combo by name in the compiled shader's bytes
 		var files = EngineFileSystem.Mounted ?? EngineFileSystem.Assets;
-		var path = shader.EndsWith( "_c" ) ? shader : $"{shader}_c";
-		return files.FileExists( path ) && files.ReadAllBytes( path ).IndexOf( "D_BAKED_LIGHTING_FROM_LIGHTMAP"u8 ) >= 0;
+		if ( files is null )
+		{
+			reads = false;
+			return false;
+		}
+
+		var rawCompiled = shader.EndsWith( "_c", StringComparison.OrdinalIgnoreCase ) ? shader : $"{shader}_c";
+		var normalizedSource = Borealis.Backend.SurfaceShaders.ShaderPath( shader );
+		var compiledPath = files.FileExists( rawCompiled ) ? rawCompiled : $"{normalizedSource}_c";
+		if ( files.FileExists( compiledPath ) )
+		{
+			reads = Borealis.Backend.SurfaceShaders.CompiledReadsLightmaps( files.ReadAllBytes( compiledPath ), compiledPath );
+			return true;
+		}
+
+		var rawSource = shader.EndsWith( "_c", StringComparison.OrdinalIgnoreCase ) ? shader[..^2] : shader;
+		var sourcePath = files.FileExists( rawSource ) ? rawSource : normalizedSource;
+		if ( files.FileExists( sourcePath ) )
+		{
+			reads = Borealis.Backend.SurfaceShaders.SourceReadsLightmaps( files.ReadAllText( sourcePath ) );
+			return true;
+		}
+
+		reads = false;
+		return false;
 	}
 
 	/// <summary>
