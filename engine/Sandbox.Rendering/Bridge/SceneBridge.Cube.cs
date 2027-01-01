@@ -240,19 +240,7 @@ internal sealed partial class SceneBridge
 
 		// A face that throws drops its capture, not the window's frame drawn after it
 		var start = System.Diagnostics.Stopwatch.GetTimestamp();
-		try
-		{
-			ContinueSpreadCapture( budget );
-		}
-		catch ( Exception e ) when ( e is not Borealis.Vulkan.GpuException { IsDeviceLost: true } )
-		{
-			if ( spread is not null ) EndSpreadCapture();
-			if ( !warnedDrawnCapture )
-			{
-				warnedDrawnCapture = true;
-				Log.Warning( e, $"Borealis.Vulkan: an envmap capture's face threw in the frame's drawing, so the capture was dropped: {e.Message}" );
-			}
-		}
+		ContinueSpreadCapture( budget );
 
 		drawnMs += System.Diagnostics.Stopwatch.GetElapsedTime( start ).TotalMilliseconds;
 	}
@@ -275,6 +263,16 @@ internal sealed partial class SceneBridge
 		try
 		{
 			ContinueSpreadCaptures( start, ms, ref rendered );
+		}
+		catch ( Exception e ) when ( e is not Borealis.Vulkan.GpuException { IsDeviceLost: true } )
+		{
+			FinishLeftFace();
+			if ( spread is not null ) EndSpreadCapture();
+			if ( !warnedDrawnCapture )
+			{
+				warnedDrawnCapture = true;
+				Log.Warning( e, $"Borealis.Vulkan: an envmap capture's face threw, so the capture was dropped: {e.Message}" );
+			}
 		}
 		finally
 		{

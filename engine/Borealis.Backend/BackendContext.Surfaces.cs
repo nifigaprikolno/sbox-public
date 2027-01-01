@@ -588,7 +588,7 @@ internal sealed partial class BackendContext
 	// The bound records buffer must match the buffer containing this draw's record.
 	BufferHandle drawRecords, boundRecords;
 
-	// Up to 64 bindings on the stack, each written before it's read: not cleared first, a bind at a time
+	// Up to 128 bindings on the stack, each written before it's read: not cleared first, a bind at a time
 	[System.Runtime.CompilerServices.SkipLocalsInit]
 	void BindSurface( SurfaceProgram.PassObjects pass, CompiledStage stage, int set, bool generic = false )
 	{
@@ -604,8 +604,8 @@ internal sealed partial class BackendContext
 
 		var perObject = layerEpoch != 0 ? info.ObjectNames( stage, device.MaterialCache ) : null;
 		var inSet = info.InSet[set];
-		if ( inSet.Length > 64 ) throw new InvalidOperationException( $"{stage.Entry} binds more than 64 resources in set {set}" );
-		Span<Binding> bindings = stackalloc Binding[64];
+		if ( inSet.Length > 128 ) throw new InvalidOperationException( $"{stage.Entry} binds more than 128 resources in set {set}" );
+		Span<Binding> bindings = stackalloc Binding[128];
 		var count = 0;
 		foreach ( var i in inSet )
 		{

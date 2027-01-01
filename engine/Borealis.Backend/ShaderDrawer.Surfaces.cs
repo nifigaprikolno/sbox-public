@@ -221,7 +221,7 @@ internal sealed class BackendSurfaceDrawer( BackendDevice device, ShaderDrawer d
 	void BindSurfaceStage( CommandList list, SurfaceProgram.PassObjects pass, CompiledStage stage, int set, ShaderAttributes attributes, BufferHandle records, bool tangent, bool generic = false )
 	{
 		if ( !pass.Sets[set].IsValid ) return;
-		Span<Binding> bindings = stackalloc Binding[64];
+		Span<Binding> bindings = stackalloc Binding[128];
 		var count = 0;
 		var kept = surfaceNames.GetValue( stage, static s =>
 		{
