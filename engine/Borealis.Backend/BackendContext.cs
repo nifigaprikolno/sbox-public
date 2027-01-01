@@ -1351,7 +1351,7 @@ internal sealed partial class BackendContext : GpuContext
 		var r = recording;
 		BindViewSet( r.List );
 		var defaults = device.Defaults;
-		Span<Binding> bindings = stackalloc Binding[64];
+		Span<Binding> bindings = stackalloc Binding[128];
 
 		for ( int set = 0; set < variant.Sets.Length; set++ )
 		{
