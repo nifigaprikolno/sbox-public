@@ -318,21 +318,23 @@ internal sealed partial class SceneBridge
 		var rendered = false;
 		try
 		{
-			ContinueSpreadCaptures( start, ms, ref rendered );
+			try
+			{
+				ContinueSpreadCaptures( start, ms, ref rendered );
+			}
+			finally
+			{
+				FinishLeftFace();
+			}
 		}
 		catch ( Exception e ) when ( e is not Borealis.Vulkan.GpuException { IsDeviceLost: true } )
 		{
-			FinishLeftFace();
 			if ( spread is not null ) EndSpreadCapture();
 			if ( !warnedDrawnCapture )
 			{
 				warnedDrawnCapture = true;
 				Log.Warning( e, $"Borealis.Vulkan: an envmap capture's face threw, so the capture was dropped: {e.Message}" );
 			}
-		}
-		finally
-		{
-			FinishLeftFace();
 		}
 
 		return System.Diagnostics.Stopwatch.GetElapsedTime( start ).TotalMilliseconds;

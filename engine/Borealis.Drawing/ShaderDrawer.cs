@@ -2121,7 +2121,7 @@ public sealed partial class ShaderDrawer : IDisposable
 
 	void Bind( CommandList list, ShaderVariant variant, ShaderAttributes attributes, System.Numerics.Vector4 viewport )
 	{
-		Span<Binding> bindings = stackalloc Binding[64];
+		Span<Binding> bindings = stackalloc Binding[128];
 		for ( int set = 0; set < variant.Sets.Length; set++ )
 		{
 			if ( !variant.Sets[set].IsValid ) continue;
