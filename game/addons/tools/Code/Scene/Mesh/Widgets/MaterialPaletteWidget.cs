@@ -4,6 +4,13 @@ public class MaterialPaletteWidget : Widget
 {
 	const int MaxCells = 12;
 	const int PaletteColumns = 6;
+	const int SlotSize = 34;
+	const int Gap = 4;
+
+	/// <summary>
+	/// How tall it is.
+	/// </summary>
+	internal new const int Height = MaxCells / PaletteColumns * (SlotSize + Gap) - Gap;
 
 	// A palette may be the only reference to a cloud material. Its local file can
 	// disappear between sessions, so retain the package alongside the asset path.
@@ -56,23 +63,24 @@ public class MaterialPaletteWidget : Widget
 	public MaterialPaletteWidget()
 	{
 		Layout = Layout.Column();
-		Layout.Alignment = TextFlag.Center;
+		Layout.Alignment = TextFlag.LeftTop;
+		FixedHeight = Height;
 
 		var grid = Layout.Grid();
-		grid.Spacing = 2;
+		grid.Spacing = Gap;
 		Layout.Add( grid );
 
 		_slots = new PaletteMaterialSlotWidget[MaxCells];
 
 		for ( int i = 0; i < MaxCells; i++ )
 		{
-			var col = i / PaletteColumns;
-			var row = i % PaletteColumns;
+			var col = i % PaletteColumns;
+			var row = i / PaletteColumns;
 
 			var slot = new PaletteMaterialSlotWidget( this )
 			{
 				ShowFilename = false,
-				FixedSize = 32
+				FixedSize = SlotSize
 			};
 
 			_slots[i] = slot;
@@ -506,11 +514,7 @@ public class MaterialPaletteWidget : Widget
 			var asset = Material != null ? AssetSystem.FindByPath( Material.ResourcePath ) : null;
 			var icon = AssetType.Material?.Icon64;
 
-			var controlRect = Paint.LocalRect;
-			controlRect = controlRect.Shrink( 2 );
-
 			Paint.Antialiasing = true;
-			Paint.TextAntialiasing = true;
 
 			if ( asset is not null && !asset.IsDeleted )
 			{
@@ -519,48 +523,27 @@ public class MaterialPaletteWidget : Widget
 
 			if ( icon is not null && Material.IsValid() )
 			{
-				Paint.Draw( LocalRect.Shrink( 2 ), icon );
+				Paint.Draw( LocalRect, icon );
 
 				if ( Paint.HasMouseOver )
 				{
-					Paint.SetBrushAndPen( Color.Transparent, Color.White );
-					Paint.DrawRect( controlRect, 0 );
+					Paint.SetPen( Color.White );
+					Paint.DrawRect( LocalRect.Shrink( 0.5f ), 0 );
 				}
+
+				return;
 			}
-			else
-			{
-				var baseFill = Theme.Text.WithAlpha( 0.01f );
-				var baseLine = Theme.Text.WithAlpha( 0.1f );
-				var iconColor = Theme.Text.WithAlpha( 0.1f );
 
-				if ( Paint.HasMouseOver )
-				{
-					baseFill = Theme.Text.WithAlpha( 0.04f );
-					baseLine = Theme.Text.WithAlpha( 0.2f );
-					iconColor = Theme.Text.WithAlpha( 0.2f );
-				}
-				else
-				{
-					baseFill = Theme.Text.WithAlpha( 0.01f );
-					baseLine = Theme.Text.WithAlpha( 0.1f );
-					iconColor = Theme.Text.WithAlpha( 0.1f );
-				}
+			// An empty one is only a place to put a material until the mouse is on it
+			var dropping = _isValidDropHover;
+			Paint.SetBrush( dropping ? Theme.Green.WithAlpha( 0.1f ) : Theme.ControlBackground );
+			if ( dropping ) Paint.SetPen( Theme.Green );
+			Paint.DrawRect( LocalRect, 3 );
 
-				if ( _isValidDropHover )
-				{
-					baseFill = Theme.Green.WithAlpha( 0.05f );
-					baseLine = Theme.Green.WithAlpha( 0.8f );
-					iconColor = Theme.Green;
-				}
+			if ( !dropping && !_isDownloading && !Paint.HasMouseOver ) return;
 
-				Paint.SetBrushAndPen( baseFill, baseLine, style: _isValidDropHover ? PenStyle.Solid : PenStyle.Dot );
-				Paint.DrawRect( controlRect, 2 );
-
-				var iconName = _isDownloading ? "download" : "add";
-
-				Paint.SetPen( iconColor );
-				Paint.DrawIcon( LocalRect.Shrink( 2 ), iconName, 16 );
-			}
+			Paint.SetPen( dropping ? Theme.Green : Theme.TextLight );
+			Paint.DrawIcon( LocalRect, _isDownloading ? "download" : "add", 16 );
 		}
 
 		Widget tt;
@@ -571,17 +554,10 @@ public class MaterialPaletteWidget : Widget
 
 			var material = Material;
 			var asset = material != null ? AssetSystem.FindByPath( material.ResourcePath ) : null;
-			var icon = AssetType.Material?.Icon64;
+			if ( tt.IsValid() || asset is null || asset.IsDeleted ) return;
 
-			if ( !this.tt.IsValid() && asset is not null && !asset.IsDeleted )
-			{
-				var tt = new TextureTooltip( this, ScreenRect with { Size = 128 } );
-				icon = asset.GetAssetThumb( true );
-				tt.SetTexture( icon, asset );
-				tt.Show();
-
-				this.tt = tt;
-			}
+			tt = new TextureTooltip( this, _strip, asset );
+			tt.Show();
 		}
 
 		protected override void OnMouseLeave()
@@ -592,61 +568,58 @@ public class MaterialPaletteWidget : Widget
 		}
 	}
 }
+
 file class TextureTooltip : Widget
 {
-	Widget target;
-	int frames;
+	readonly Widget _target;
+	readonly Pixmap _texture;
+	readonly Asset _asset;
+	int _frames;
 
-	Pixmap Texture;
-	Asset _asset;
-	public TextureTooltip( Widget parent, Rect screenRect ) : base( null )
+	public TextureTooltip( Widget target, MaterialPaletteWidget palette, Asset asset ) : base( null )
 	{
 		WindowFlags = WindowFlags.ToolTip | WindowFlags.FramelessWindowHint | WindowFlags.WindowDoesNotAcceptFocus;
 		FocusMode = FocusMode.None;
 		TransparentForMouseEvents = true;
 		ShowWithoutActivating = true;
 		NoSystemBackground = true;
-		Position = Editor.Application.CursorPosition - new Vector2( Size.x + 10, 0 );
-		Size = screenRect.Size;
-		target = parent;
-	}
 
-	public void SetTexture( Pixmap texture, Asset asset )
-	{
-		Texture = texture;
+		_target = target;
 		_asset = asset;
+		_texture = asset.GetAssetThumb( true );
 
-		if ( texture is null )
+		var size = _texture?.Size ?? default;
+		if ( size.x < 128 || size.y < 128 ) size = new Vector2( 128 );
+		FixedSize = size * Math.Min( 1, 512 / Math.Max( size.x, size.y ) );
+
+		// Keep the preview beside the palette so moving between slots never covers the tools.
+		const int gap = 16;
+		var strip = palette.ScreenRect;
+		var screen = palette.ScreenGeometry;
+		var x = strip.Center.x < screen.Center.x ? strip.Right + gap : strip.Left - gap - Width;
+		Position = new Vector2( x, Math.Max( screen.Top, strip.Bottom - Height ) );
+		ConstrainToScreen();
+
+		// A narrow work area or a side taskbar can push the preview back onto the palette.
+		if ( ScreenRect.Overlaps( strip ) )
 		{
-			Size = new Vector2( 128, 128 );
-			return;
+			Position = Position.WithY( strip.Center.y < screen.Center.y ? strip.Bottom + gap : strip.Top - gap - Height );
+			ConstrainToScreen();
 		}
-
-		Size = texture.Size;
-
-		if ( Size.x < 128 || Size.y < 128 )
-		{
-			Size = new Vector2( 128, 128 );
-		}
-
-		if ( Size.x > 512 ) Size *= 512 / Size.x;
-		if ( Size.y > 512 ) Size *= 512 / Size.y;
 	}
 
 	[EditorEvent.Frame]
 	public void FrameUpdate()
 	{
-		this.Place( target, WidgetAnchor.BottomStart with { Offset = 5 } );
-
-		if ( Application.HoveredWidget != target && frames > 2 )
+		if ( Application.HoveredWidget != _target && _frames > 2 )
 			Destroy();
 
-		frames++;
+		_frames++;
 	}
 
 	protected override void OnPaint()
 	{
-		if ( Texture is null ) return;
+		if ( _texture is null ) return;
 
 		Paint.ClearBrush();
 		Paint.ClearPen();
@@ -657,7 +630,7 @@ file class TextureTooltip : Widget
 		var content = ContentRect.Shrink( 16 );
 		content.Top -= 6;
 		content.Bottom -= 6;
-		Paint.Draw( content, Texture );
+		Paint.Draw( content, _texture );
 
 		Paint.SetDefaultFont( 7, 500 );
 		Theme.DrawFilename( LocalRect.Shrink( 4 ), _asset.RelativePath, TextFlag.LeftBottom, Color.White );

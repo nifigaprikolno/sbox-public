@@ -2,14 +2,12 @@ namespace Editor.MeshEditor;
 
 partial class MeshTool
 {
-	private EditorToolButton vertexSnapButton;
-	private EditorToolButton selectionOptionsButton;
-	private EditorToolButton textureLockButton;
-
 	public bool VertexSnappingEnabled { get; set; } = false;
 	public bool OverlaySelection { get; set; } = true;
 	public bool LassoPartialSelection { get; set; } = true;
 	public bool SelectionThrough { get; set; } = true;
+
+	internal static bool BackEdgeSelection { get; private set; }
 
 	internal bool AutoConvertSelection
 	{
@@ -21,63 +19,54 @@ partial class MeshTool
 	public bool TextureLockScale { get; set; } = false;
 	public bool TextureLockComponent { get; set; } = false;
 
+	/// <summary>
+	/// How the selection is moved, if there's one to move, and what goes for all the modes under that.
+	/// </summary>
 	public override Widget CreateToolbarWidget()
 	{
-		var group = new Widget();
-		group.FixedHeight = Theme.RowHeight;
-		group.Layout = Layout.Row();
-		group.Layout.Spacing = 2;
+		var widget = new Widget { Layout = Layout.Column() };
+		widget.Layout.Spacing = 6;
 
-		group.OnPaintOverride = () =>
+		if ( UsesMoveModes )
 		{
-			Paint.ClearPen();
-			Paint.SetBrush( Theme.ControlBackground );
-			Paint.DrawRect( group.LocalRect, Theme.ControlRadius );
-			return true;
-		};
+			var moves = widget.Layout.AddRow();
+			moves.Spacing = 4;
 
-		group.Layout.Add( new EditorToolButton
+			foreach ( var type in MoveMode.Types )
+				moves.Add( ViewportToolRail.CreateButton( type, MoveModeShortcuts.For( type ), () => MoveMode?.GetType() == type.TargetType, () => SetMoveMode( type ) ) );
+
+			moves.AddStretchCell();
+		}
+
+		var options = widget.Layout.AddRow();
+		options.Spacing = 2;
+
+		options.Add( new EditorToolButton
 		{
-			GetIcon = () => "add_box",
-			ToolTip = "Create Object",
-			Action = ShowCreateMenu
+			GetIcon = () => "trip_origin",
+			GetText = () => "Vertex Snap",
+			ToolTip = "Snap to vertices when moving things",
+			IsActive = () => VertexSnappingEnabled,
+			Action = ToggleVertexSnapping
 		} );
-
-		vertexSnapButton = new EditorToolButton();
-		vertexSnapButton.GetIcon = () => "trip_origin";
-		vertexSnapButton.ToolTip = "Toggle Vertex Snapping";
-		vertexSnapButton.Action = ToggleVertexSnapping;
-		vertexSnapButton.IsActive = () => VertexSnappingEnabled;
-
-		group.Layout.Add( vertexSnapButton );
-
-		selectionOptionsButton = new EditorToolButton();
-		selectionOptionsButton.GetIcon = () => "rule";
-		selectionOptionsButton.ToolTip = "Selection Options";
-		selectionOptionsButton.Action = ShowSelectionOptionsMenu;
-
-		group.Layout.Add( selectionOptionsButton );
-
-		textureLockButton = new EditorToolButton();
-		textureLockButton.GetIcon = () => "lock";
-		textureLockButton.ToolTip = "Texture Lock";
-		textureLockButton.Action = ShowTextureLockMenu;
-		textureLockButton.IsActive = () => TextureLock;
-
-		group.Layout.Add( textureLockButton );
-
-		return group;
-	}
-
-	static void ShowCreateMenu()
-	{
-		var menu = new Menu();
-		GameObjectNode.CreateObjectMenu( menu, parent: null, go =>
+		options.Add( new EditorToolButton
 		{
-			EditorScene.Selection.Clear();
-			EditorScene.Selection.Add( go );
+			GetIcon = () => "lock",
+			ToolTip = "Texture Lock",
+			HasMenu = true,
+			IsActive = () => TextureLock,
+			Action = ShowTextureLockMenu
 		} );
-		menu.OpenAtCursor();
+		options.Add( new EditorToolButton
+		{
+			GetIcon = () => "rule",
+			ToolTip = "Selection Options",
+			HasMenu = true,
+			Action = ShowSelectionOptionsMenu
+		} );
+		options.AddStretchCell();
+
+		return widget;
 	}
 
 	private void ShowSelectionOptionsMenu()
@@ -119,8 +108,15 @@ partial class MeshTool
 		AddCheckboxOption( menu, "Selection Through Geometry", "select_all", "Allow selection of elements behind other geometry",
 			SelectionThrough, ( v ) => { SelectionThrough = v; SaveSelectionThrough(); } );
 
-		AddCheckboxOption( menu, "Backface Selection", "flip_to_back", "Allow selection of backfacing elements",
-			EditorPreferences.BackfaceSelection, ( v ) => { EditorPreferences.BackfaceSelection = v; } );
+		AddCheckboxOption( menu, "Backface Selection", "flip_to_back", "Allow picking faces and vertices from behind",
+			EditorPreferences.BackfaceSelection, v => EditorPreferences.BackfaceSelection = v );
+
+		AddCheckboxOption( menu, "Back Edge Selection", "flip_to_back", "Allow picking edges from behind",
+			BackEdgeSelection, v =>
+			{
+				BackEdgeSelection = v;
+				EditorCookie.Set( "MeshTool.BackEdgeSelection", v );
+			} );
 
 		menu.OpenAtCursor();
 	}
@@ -241,6 +237,13 @@ partial class MeshTool
 
 	private void LoadToolbarCookies()
 	{
+		if ( !EditorCookie.TryGet( "MeshTool.BackEdgeSelection", out bool backEdges ) )
+		{
+			backEdges = EditorPreferences.BackfaceSelection;
+			EditorCookie.Set( "MeshTool.BackEdgeSelection", backEdges );
+		}
+
+		BackEdgeSelection = backEdges;
 		OverlaySelection = EditorCookie.Get( "MeshTool.OverlaySelection", true );
 		VertexSnappingEnabled = EditorCookie.Get( "MeshTool.VertexSnapping", false );
 		LassoPartialSelection = EditorCookie.Get( "MeshTool.LassoPartialSelection", true );

@@ -30,6 +30,12 @@ internal class FontManager : FontMapper, ICharacterMatcher
 	Dictionary<(string family, int weight, int width, SKFontStyleSlant slant), LoadedFont> _loadedFonts = new();
 	Dictionary<(string family, int weight, bool italic, bool script), SKTypeface> _cache = new();
 	List<FileWatch> _watchers = new();
+	int _version;
+
+	/// <summary>
+	/// Changes whenever fonts are loaded or dropped, so text laid out before then is out of date.
+	/// </summary>
+	public int Version => System.Threading.Volatile.Read( ref _version );
 
 	// Only used under the loaded-fonts lock.
 	SKFont _fallbackFont;
@@ -116,6 +122,14 @@ internal class FontManager : FontMapper, ICharacterMatcher
 
 		lock ( _loadedFonts )
 		{
+			// Inter's Thin and ExtraLight files both say 250, which only Windows corrects. Their names tell them apart
+			if ( _loadedFonts.TryGetValue( key, out var other ) && other.Typeface.PostScriptName != face.PostScriptName )
+			{
+				_loadedFonts.Remove( key );
+				_loadedFonts.TryAdd( key with { FontWeight = NamedWeight( other.Typeface ) }, other );
+				key.FontWeight = NamedWeight( face );
+			}
+
 			// the first file in wins, later copies of the same face are dropped
 			if ( !_loadedFonts.TryAdd( key, new LoadedFont( face, isMenu ) ) )
 			{
@@ -124,7 +138,20 @@ internal class FontManager : FontMapper, ICharacterMatcher
 			}
 		}
 
+		System.Threading.Interlocked.Increment( ref _version );
+
 		Log.Trace( $"Loaded font {key.FamilyName} weight {key.FontWeight} width {key.FontWidth} (IsMenu: {isMenu})" );
+	}
+
+	/// <summary>
+	/// The weight a light face's name stands for, or the one in its file.
+	/// </summary>
+	static int NamedWeight( SKTypeface face )
+	{
+		var name = face.PostScriptName ?? "";
+		if ( name.Contains( "ExtraLight", StringComparison.OrdinalIgnoreCase ) ) return 200;
+		if ( name.Contains( "Thin", StringComparison.OrdinalIgnoreCase ) ) return 100;
+		return face.FontWeight;
 	}
 
 	/// <summary>
@@ -239,6 +266,8 @@ internal class FontManager : FontMapper, ICharacterMatcher
 				font.Typeface.Dispose();
 			}
 		}
+
+		System.Threading.Interlocked.Increment( ref _version );
 
 		lock ( _cache )
 		{

@@ -168,9 +168,6 @@ internal sealed partial class SurfaceCompiler
 		return Emit( surfaceName, material );
 	}
 
-	// The inspection pass needs the same mesh streams as the surface.
-	private string SecondaryUvStream => usesSecondaryUv ? "[Stream( Stream.SecondaryUv )]" : null;
-
 	// Only collapse a surface to its color socket when no other input needs evaluation or validation.
 	internal static bool ShowsAlbedoOnly( SurfaceSettings surface, GraphNode output ) =>
 		surface is { Domain: NodeDomain.OpaqueOrMasked, Shading: ShadingModel.Unlit, Blend: BlendMode.Opaque } &&
@@ -302,11 +299,11 @@ internal sealed partial class SurfaceCompiler
 			WriteLightingHook( material, MaterialInputs.Light, "float3 Light( SurfaceOutput o, SurfaceInput<Varyings> i, LightSample light )" );
 			WriteLightingHook( material, MaterialInputs.Composite, "float4 Composite( float4 shaded, SurfaceOutput o, SurfaceInput<Varyings> i )" );
 		}
-		if ( Program != null && !Program.Finish( lit ) ) Program = null;
+		if ( Program != null && !Program.Finish( lit, blendMode ) ) Program = null;
 		WriteVertex( material );
 		body.Append( '}' );
 		WriteTextureFields();
-		var hasVaryings = usesMeshColor || objectSpaceVaryings != null;
+		var hasVaryings = HasMeshInputs || objectSpaceVaryings != null;
 		var varyings = hasVaryings ? surfaceName + "Varyings" : "NoVaryings";
 		if ( hasVaryings ) DeclareVaryings( varyings );
 		if ( !preview )
@@ -326,7 +323,6 @@ internal sealed partial class SurfaceCompiler
 				header.AppendLine( "[TwoLobeSpecular]" );
 		}
 		if ( usesMeshColor ) header.AppendLine( "[Stream( Stream.Color )]" );
-		if ( SecondaryUvStream is {} uv ) header.AppendLine( uv );
 		if ( ReadsFrameBuffer ) header.AppendLine( "[ShaderFlag( \"bWantsFBCopyTexture\" )]" );
 		if ( usesDerivatives ) header.AppendLine( "[ShaderFlag( \"ScreenDerivatives\" )]" );
 		if ( !preview && settings.Faces == RenderFace.Both ) header.AppendLine( "[TwoSided]" );
@@ -500,7 +496,18 @@ internal sealed partial class SurfaceCompiler
 		if ( !preview ) return Read( source ).As( 3 );
 
 		var (wire, node) = TraceSource( graph, source, ReferencedNodes );
+		if ( node?.Kind == "SubgraphNode" )
+		{
+			var result = (library ??= new()).Document( node.FunctionPath, ReadFunction ).MaterialOutput;
+			if ( FunctionGraph.TextureKind( result?.Returns.Find( wire.Source.Output )?.Type ) is {} texture )
+				return InspectTexture( node, texture, FunctionTexture( node, wire.Source.Output, texture ) );
+		}
+		if ( node?.Kind == "SubgraphInput" && node.FunctionSockets.Parameter( "PreviewInput" ) is { TextureKind: {} kind } previewInput )
+			return InspectTexture( node, kind, TextureArgument( node, previewInput, this ) );
+
 		var definition = node == null ? null : NodeCatalog.Find( node.RequireKind() );
+		if ( definition?.TexturePort( wire.Source.Output ) is { ForwardAs: not null } forwarded )
+			return InspectTexture( node, forwarded.TextureKind, FunctionTexture( node, wire.Source.Output, forwarded.TextureKind, forwarded ) );
 		if ( definition?.TextureOutput( wire.Source.Output ) != null )
 			wire = new Wire( new( node.Id, "Result" ) );
 		PreviewChannel = definition?.PreviewChannel( wire.Source.Output ) ?? 0;
@@ -535,6 +542,8 @@ internal sealed partial class SurfaceCompiler
 
 			var output = node.Returns.Find( socket.Output )
 				?? throw GraphCompileException.At( node.Id, socket.Output, $"Unknown function output '{socket.Output}'." );
+			if ( FunctionGraph.TextureKind( output.Type ) is {} kind )
+				return InspectTexture( node, kind, TextureArgument( node, node.FunctionSockets.Parameter( output.Name ), this ) );
 			var result = FunctionReturn( node, output );
 			Program?.Inspect( result );
 			return result.As( port.Width );
@@ -870,6 +879,8 @@ internal sealed partial class SurfaceCompiler
 					if ( !TryGetFunction( model, socket.Output, out function ) )
 						throw item.Wire.MissingOutput( model.CustomTitle ?? "Function" );
 				}
+				if ( function.Texture != null )
+					throw GraphCompileException.At( model.Id, socket.Output, "Connect this texture to a texture input." );
 				if ( function.Body.lightingDependency is {} lighting ) RequireLighting( model, socket.Output, lighting );
 				if ( function.Body.uniformDependency is {} dependency ) RequireUniformFlow( model, socket.Output, dependency );
 				pending.Push( (item.Wire, model, null, function) );
@@ -881,7 +892,7 @@ internal sealed partial class SurfaceCompiler
 				for ( int i = 0; i < function.Arguments.Count; ++i )
 				{
 					var (port, input) = function.Arguments.GetAt( legacyTextureKeys ? function.Arguments.Count - 1 - i : i );
-					if ( input.TextureInput != null ) continue;
+					if ( input.TextureKind != null ) continue;
 					if ( Link( model, port ) is {} source ) pending.Push( (source, null, null, null) );
 				}
 				continue;
@@ -890,11 +901,6 @@ internal sealed partial class SurfaceCompiler
 			if ( op.LightingInput != null ) RequireLighting( model, socket.Output, op );
 			if ( !op.Supports( domain ) ) throw GraphCompileException.At( model.Id, socket.Output, op.DomainError );
 			if ( vertexStage && op.RequiresPixel( socket.Output ) ) throw GraphCompileException.At( model.Id, socket.Output, $"{op.DisplayName}.{socket.Output} is available in the pixel stage. Disconnect it from Position Offset." );
-			if ( vertexStage && op.Toggle is { VertexRestriction: {} restriction } toggle )
-			{
-				if ( toggle.Read( model ) ) throw GraphCompileException.At( model.Id, toggle.Name, restriction );
-				if ( slots != null ) (slots.VertexRestrictions ??= new()).Add( (model.Id, toggle.Name) );
-			}
 			if ( op.TextureOutput( socket.Output ) != null )
 				throw GraphCompileException.At( model.Id, socket.Output, "Use Result to read a sampled color." );
 			if ( op.Emit == null || Array.IndexOf( op.Outputs, socket.Output ) < 0 )
@@ -958,13 +964,22 @@ internal sealed partial class SurfaceCompiler
 	internal Value Constant( GraphNode node, int width )
 	{
 		var components = node.Constant( width );
-		var literal = preview ? null : Literal( components );
-		string field = null;
-		if ( node.ParameterName is { Length: > 0 } parameter && !string.IsNullOrWhiteSpace( parameter )
-			&& arguments == null && !graph.IsSubgraph )
-			field = MaterialParameter( node, parameter, width, literal );
-		return preview ? PreviewOperand( node, null, components ) : new( field ?? literal, width );
+		if ( arguments != null || graph.IsSubgraph || string.IsNullOrWhiteSpace( node.ParameterName ) )
+			return preview ? PreviewOperand( node, null, components ) : new( Literal( components ), width );
+
+		var literal = preview ? null : node.IsIntegerConstant ? IntegerLiteral( components ) : Literal( components );
+		var field = MaterialParameter( node, node.ParameterName, width, literal );
+		if ( preview ) return PreviewOperand( node, null, components );
+		return new( node.IsIntegerConstant ? NumberKind.Int.AsFloat( field, width ) : field, width );
 	}
+
+	private static string IntegerLiteral( ReadOnlySpan<float> v ) => v.Length switch
+	{
+		1 => ((int)v[0]).ToString( CultureInfo.InvariantCulture ),
+		2 => string.Create( CultureInfo.InvariantCulture, $"int2( {(int)v[0]}, {(int)v[1]} )" ),
+		3 => string.Create( CultureInfo.InvariantCulture, $"int3( {(int)v[0]}, {(int)v[1]}, {(int)v[2]} )" ),
+		_ => throw new ArgumentOutOfRangeException( nameof(v) )
+	};
 
 	internal string Select( GraphNode node, ShaderToggle toggle, string whenEnabled, string whenDisabled )
 	{

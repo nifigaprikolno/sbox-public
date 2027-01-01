@@ -21,6 +21,9 @@ public partial class GraphCanvas : CanvasPanel
 	private readonly Dictionary<GraphSocket, GraphSocket> connections = new();
 	private bool additive;
 	private bool resizing;
+	private Handle moveHandle;
+	private Vector2? dragStart;
+	private Vector2 grabOffset;
 	private GraphSocket origin;
 	private GraphSocket[] anchors;
 	private GraphSocket hovered;
@@ -54,7 +57,7 @@ public partial class GraphCanvas : CanvasPanel
 
 	// Wheel zoom preserves the socket's mouse capture. Starting a separate
 	// middle-button drag would move focus away from the socket and cancel it.
-	protected override bool CanNavigate => origin != null || !IsEditing;
+	protected override bool CanNavigate => minimap?.IsDragging != true && (origin != null || !IsEditing);
 	protected override bool IsPanButton( string button ) => origin == null && base.IsPanButton( button );
 
 	// Match the Qt graph editors. Frame All can go wider for a large graph.
@@ -238,6 +241,7 @@ public partial class GraphCanvas : CanvasPanel
 
 	public void ClearGraph()
 	{
+		minimap?.CancelDrag();
 		gesture = null;
 		ClearSnap();
 		wires.Clear();
@@ -308,6 +312,9 @@ public partial class GraphCanvas : CanvasPanel
 		if ( e.HasCtrl || e.HasShift || !selected.Contains( node ) ) Select( node, e.HasCtrl || e.HasShift );
 		if ( !selected.Contains( node ) ) return false;
 		// Snap only the grabbed handle. Its delta preserves the spacing of the whole selection.
+		moveHandle = handle;
+		dragStart = MousePosition;
+		grabOffset = node.Position - ScreenToCanvas( MousePosition );
 		handle.Position = node.Position;
 		handle.SnapIncrement = SnapNodes ? new Vector2( GridSpacing ) : Vector2.Zero;
 		foreach ( var item in SelectionWithContents() )
@@ -323,6 +330,7 @@ public partial class GraphCanvas : CanvasPanel
 
 	internal void EndMove( bool cancelled )
 	{
+		moveHandle = null;
 		if ( cancelled ) MoveSelection( Vector2.Zero );
 		if ( !cancelled && moving.Any( pair => pair.Key.Position != pair.Value ) ) CommitMovement();
 		else moving.Clear();
@@ -349,6 +357,7 @@ public partial class GraphCanvas : CanvasPanel
 
 	internal void BeginWire( GraphSocket socket, bool move )
 	{
+		dragStart = MousePosition;
 		origin = socket;
 		if ( !move ) return;
 

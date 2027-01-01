@@ -47,8 +47,40 @@ internal sealed partial class SurfaceCompiler
 		  SettingsKey = settingsKey, Preview = settingsKey == null ? ChoicePreview.Uniform : ChoicePreview.Declaration };
 
 	internal bool ReadsFrameBuffer { get; private set; }
-	internal Value SceneColor( GraphNode node )
+	internal const string SceneSizeFunction = """
+		float4 sg_sceneSize( Texture2D image, float2 uvScale )
+		{
+		    uint w, h;
+		    image.GetDimensions( w, h );
+		    float2 size = round( float2( w, h ) * uvScale );
+		    return float4( size, 1.0 / size );
+		}
+		""";
+
+	// The frame-buffer copy can extend beyond the view. Measure only the region sampled by screen UVs.
+	internal static string SceneSize( bool post ) => post
+		? "sg_sceneSize( g_tPostSceneColor, 1.0 )"
+		: "sg_sceneSize( sg_frameBuffer, i.FrameBufferUvScale )";
+
+	internal static int SceneSizeChannel( string output ) => output switch
 	{
+		"Width" => 0, "Height" => 1, "TexelWidth" => 2, "TexelHeight" => 3,
+		_ => throw new ArgumentOutOfRangeException( nameof(output) )
+	};
+
+	internal Value SceneColor( GraphNode node, string output )
+	{
+		if ( !PostProcess && !surface.ReadsFrameBuffer )
+		{
+			surface.ReadsFrameBuffer = true;
+			surface.fields.AppendLine( "    [Engine( EngineResource.FrameBufferCopy )] Texture2D sg_frameBuffer;" );
+		}
+		if ( output != "Result" )
+		{
+			Declare( "sg_sceneSize", SceneSizeFunction );
+			return new( $"{SceneSize( PostProcess )}[{SceneSizeChannel( output )}]", 1 );
+		}
+
 		var uv = ConnectedInput( node, "Coords" )?.As( 2 ) ?? (PostProcess ? "i.Uv" : "i.ScreenUv");
 		string Address( ShaderChoice choice, string axis )
 		{
@@ -64,11 +96,6 @@ internal sealed partial class SurfaceCompiler
 		}
 		var coords = $"float2( {Address( SceneAddressModes[0], "x" )}, {Address( SceneAddressModes[1], "y" )} )";
 		if ( PostProcess ) return new( $"g_tPostSceneColor.Sample( g_sAniso, {coords} ).rgb", 3 );
-		if ( !surface.ReadsFrameBuffer )
-		{
-			surface.ReadsFrameBuffer = true;
-			surface.fields.AppendLine( "    [Engine( EngineResource.FrameBufferCopy )] Texture2D sg_frameBuffer;" );
-		}
 		return new( $"sg_frameBuffer.Sample( g_MaterialFiltering, {coords} * i.FrameBufferUvScale ).rgb", 3 );
 	}
 
@@ -141,13 +168,15 @@ internal sealed partial class SurfaceCompiler
 
 	internal const string PostViewDirection = "normalize( g_vCameraPositionWs - i.WorldPosition( i.Uv ) )";
 
+	private string CubeDirection() => Sky ? "(-i.View)" : PostProcess ? PostViewDirection : ViewDirection().Code;
+
 	internal Value SampleTexture( GraphNode node, bool cube, GraphNode texture = null )
 	{
 		surface.imageSamples++;
 		texture ??= node;
 		var (field, attribute, processor) = BindTexture( texture );
 		var uv = ConnectedInput( node, "Coords" )?.As( cube ? 3 : 2 ) ??
-			(!cube ? "i.Uv" : Sky ? "(-i.View)" : PostProcess ? PostViewDirection : ViewDirection().Code);
+			(cube ? CubeDirection() : "i.Uv");
 		var sampler = surface.TextureSampler( node );
 		if ( !cube ) uv = sampler.Coordinates( uv );
 		var sample = vertexStage ? $"{field}.SampleLevel( {sampler}, {uv}, 0 )" :
@@ -207,6 +236,27 @@ internal sealed partial class SurfaceCompiler
 	}
 	private bool PreviewProcessor => preview && !PostProcess;
 
+	private string InspectTexture( GraphNode node, string kind, BoundTexture texture )
+	{
+		Program = null;
+		var coords = kind switch
+		{
+			"TextureCube" => CubeDirection(),
+			"Texture3D" => "float3( i.Uv, 0.5 )",
+			"Texture2DArray" => "float3( i.Uv, 0 )",
+			_ => "i.Uv"
+		};
+		var sample = $"{texture.Resource}.SampleLevel( {TextureSampler( node )}, {coords}, 0 )";
+		return InspectChannels( new( ProcessPreviewSample( texture.Processor, sample ), 4 ) );
+	}
+
+	private BoundTexture TextureParameter( ShaderInput input )
+	{
+		arguments.TryAdd( input.Name, input );
+		var field = $"arg{arguments.IndexOf( input.Name )}";
+		return new( field, true, PreviewProcessor ? field + "_processor" : null );
+	}
+
 	private BoundTexture BindTexture( GraphNode node, bool fallback = false )
 	{
 		if ( arguments != null && node.Kind is not ("Texture3D" or "Texture2DArray") && !fallback )
@@ -214,10 +264,7 @@ internal sealed partial class SurfaceCompiler
 			var source = (TextureSource)SourceChoice.Read( node );
 			if ( source == TextureSource.Input )
 			{
-				var input = FunctionGraph.TextureArgument( node );
-				arguments.TryAdd( input.Name, input );
-				var field = $"arg{arguments.IndexOf( input.Name )}";
-				return new( field, true, PreviewProcessor ? field + "_processor" : null );
+				return TextureParameter( FunctionGraph.TextureArgument( node ) );
 			}
 			if ( source == TextureSource.Caller && graph != surface.graph && surface.CallerTexture( node ) is {} owner )
 				return surface.BindTexture( owner );

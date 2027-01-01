@@ -1,4 +1,3 @@
-using Editor.MapDoc;
 using Sandbox.Internal;
 using System;
 using System.IO;
@@ -11,7 +10,7 @@ internal static partial class MapSceneImporter
 {
 	public sealed record ImportResult( SceneFile Scene, IReadOnlyList<string> Prefabs, IReadOnlyList<string> Warnings );
 
-	/// <summary>Converts the open document if present, otherwise reads the VMAP source from its project or mounted content.</summary>
+	/// <summary>Reads the VMAP source from its project or mounted content and converts it.</summary>
 	public static async Task<ImportResult> ImportAsync( Asset source, string scenePath )
 	{
 		ArgumentNullException.ThrowIfNull( source );
@@ -19,7 +18,7 @@ internal static partial class MapSceneImporter
 		ThreadSafe.AssertIsMainThread();
 		var path = SourcePath( source );
 		if ( string.IsNullOrEmpty( path ) || !Path.IsPathFullyQualified( path ) || !path.EndsWith( ".vmap", StringComparison.OrdinalIgnoreCase ) ||
-			(!File.Exists( path ) && !FindOpenDocument( path ).IsValid()) )
+			!File.Exists( path ) )
 		{
 			path = Path.ChangeExtension( source.RelativePath, ".vmap" );
 			if ( string.IsNullOrEmpty( path ) || !FileSystem.Content.FileExists( path ) )
@@ -28,27 +27,13 @@ internal static partial class MapSceneImporter
 
 		scenePath = ValidateScenePath( scenePath );
 		var reader = await PrepareReader( path, source );
-		return Import( path, FindOpenDocument( path ), scenePath, reader );
+		return Import( path, scenePath, reader );
 	}
-
-	static MapDocument FindOpenDocument( string path ) =>
-		Hammer.Open && Path.IsPathFullyQualified( path ) ? Hammer.App.FindMapDoc( path ) : null;
 
 	static string SourcePath( Asset asset )
 	{
 		if ( !string.IsNullOrEmpty( asset.AbsoluteSourcePath ) ) return asset.AbsoluteSourcePath;
 		return string.IsNullOrEmpty( asset.AbsolutePath ) ? asset.Path : asset.AbsolutePath;
-	}
-
-	/// <summary>Loads the map's declared dependencies before converting the open document.</summary>
-	public static async Task<ImportResult> ImportAsync( MapDocument document, string scenePath )
-	{
-		ThreadSafe.AssertIsMainThread();
-		if ( !document.IsValid() ) throw new ArgumentException( "The map document is not loaded.", nameof( document ) );
-		scenePath = ValidateScenePath( scenePath );
-		var reader = await PrepareReader( document.PathName, AssetSystem.FindByPath( document.PathName ) );
-		if ( !document.IsValid() ) throw new ArgumentException( "The map document is not loaded.", nameof( document ) );
-		return Import( Path.GetFullPath( document.PathName ), document, scenePath, reader );
 	}
 
 	static async Task<VmapReader> PrepareReader( string path, Asset source )
@@ -83,9 +68,9 @@ internal static partial class MapSceneImporter
 		return scenePath;
 	}
 
-	static ImportResult Import( string filename, MapDocument document, string scenePath, VmapReader reader )
+	static ImportResult Import( string filename, string scenePath, VmapReader reader )
 	{
-		var world = reader.ReadWorld( filename, document );
+		var world = reader.ReadWorld( filename );
 		using var conversion = new Conversion( Path.GetFullPath( Project.Current.GetAssetsPath() ), scenePath );
 		var scene = conversion.CreateScene();
 		using ( scene.Push() )
@@ -98,7 +83,7 @@ internal static partial class MapSceneImporter
 
 	static void CheckOutputPath( string path )
 	{
-		if ( Path.Exists( path ) || Path.Exists( path + "_d" ) )
+		if ( Path.Exists( path ) || SourceData.Files( path ).Any() )
 			throw new IOException( $"The resource or its binary data already exists at '{path}'. Choose a new scene filename." );
 	}
 
@@ -204,15 +189,10 @@ internal static partial class MapSceneImporter
 		void SaveNewResource( string path, GameResource resource )
 		{
 			var json = resource.Serialize().ToJsonString( Json.options );
-			if ( File.Exists( path + "_d" ) ) throw new IOException( $"A binary data file already exists for {path}." );
-			// Claim the scene or prefab before writing its companion file. A competing import
+			if ( SourceData.Files( path ).Any() ) throw new IOException( $"Binary data already exists for {path}." );
+			// Claim the scene or prefab before writing its data. A competing import
 			// must fail here, before it can write anything belonging to this resource.
 			using ( CreateOutput( path ) ) { }
-			if ( resource.BinaryData is { Length: > 0 } data )
-			{
-				using ( var file = CreateOutput( path + "_d" ) ) file.Write( data );
-				resource.BinaryData = null;
-			}
 			resource.SaveToDisk( path, json );
 		}
 
@@ -225,7 +205,11 @@ internal static partial class MapSceneImporter
 			// A failed import owns only the files it created. Shared grading textures are content-addressed.
 			foreach ( var path in createdFiles )
 			{
-				try { File.Delete( path ); }
+				try
+				{
+					SourceData.Delete( path );
+					File.Delete( path );
+				}
 				catch ( Exception e ) when ( e is IOException or UnauthorizedAccessException )
 				{
 					Log.Warning( $"Could not remove incomplete VMAP output '{path}': {e.Message}" );

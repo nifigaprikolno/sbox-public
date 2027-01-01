@@ -45,6 +45,8 @@ Search for **Color** to add an opaque white HDR color. Click its swatch to open 
 
 Click the value beside the first output on **Float**, **Float 2**, **Float 3** or **Float 4** to edit it on the canvas. You can also edit these values in Properties. Changes update the preview without recompiling.
 
+Use **Int**, **Int2** or **Int3** for signed counts and indices. Name the node or add it from the Blackboard to expose an integer material parameter. Values and slider bounds use whole numbers. Graph arithmetic still uses floating point, so divide two counts to get a fraction.
+
 Drop one or more image assets onto the canvas to create texture samplers in a single undo step. ShaderGraph detects cubemaps automatically. Select a texture node to browse mounted images, paste a texture path or set the fallback color in Properties. Right-click the image field to copy its path or clear it. Enter a parameter name and press Enter to expose material settings. Escape cancels the text edit.
 
 Early shader functions used named constants as inputs. ShaderGraph restores these inputs and keeps their defaults and connections. If a graph uses individual channels of an input, they share a **Split Vector** node.
@@ -142,7 +144,9 @@ A function output can preview as Albedo, Roughness or another material channel. 
 
 MCP clients can use `shadergraph_set_function_preview_channel` with the stable output key and a channel from `availablePreviewChannels`. Omit the channel to clear the assignment.
 
-To resize a socket through MCP, use `shadergraph_set_function_input_width` with the input node ID or `shadergraph_set_function_output_width` with the stable output key. Both keep the existing port type unless you pass `kind`. Use `Float` with width 1-4, `Int` with width 1-3 or `Bool` with width 1. For example, `kind: "Int", width: 2` gives Int2. Creation and add-input tools default to Float. Added outputs inherit the source type.
+To resize a numeric socket through MCP, use `shadergraph_set_function_input_width` with the input node ID or `shadergraph_set_function_output_width` with the stable output key. Both keep the existing numeric type unless you pass `kind`. Use `Float` with width 1-4, `Int` with width 1-3 or `Bool` with width 1. For example, `kind: "Int", width: 2` gives Int2. Converting a texture port to a numeric type requires an explicit `kind`.
+
+The MCP creation and add-input tools accept numeric types and default to Float. Declare texture inputs in the editor. The `shadergraph_add_function_output` tool inherits the source type when you omit `width` and `kind`. Always omit both for texture sources.
 
 Editing a reusable function updates open caller previews before you save, including nested calls. Changing a texture's **Default color** updates previews without regenerating the shader. An assigned image still takes priority. Changing a public default updates calls that inherit it. Wires and explicit overrides keep their values.
 
@@ -169,6 +173,14 @@ Drag a parameter name onto the graph, click its link button or copy and paste th
 - A named surface Branch or Boolean with **Render attribute** off offers **Switch Mode**. **Dynamic** keeps the choice uniform. **Static** generates Borealis `[Specialize]` so the pixel pipeline can fold the unused branch. Use it for expensive alternatives with few combinations. Each combination can require another pipeline. The editing preview always uses a live switch.
 
 Click the chart in the status bar or choose **View > Shader Statistics** to check the current shader without saving. Function graphs report their preview. The **Switch combinations** count gives the upper bound for independent static switches per pixel pass. Each additional static switch doubles that bound. The counts describe generated source before GPU optimization. Material samples exclude scene buffers and count each site once per emitted function body. The Borealis timer includes queueing and cache lookup. It measures compilation, not GPU draw time.
+
+### Texture wires and function ports
+
+Drag **Texture** into empty space and choose **Reroute** to route the image without sampling it. **Result** carries the sampled color.
+
+In a shader function, drop a texture wire on empty space and choose **Function Output**. Drag from a texture input to create a **Function Input**, or choose **Texture2D**, **TextureCube**, **Texture3D** or **Texture2DArray** in Properties. Connect **Preview Input** to test a texture inside the function. Each caller supplies its own matching texture.
+
+Drag the handles on **Function Output** to reorder the sockets. Existing connections follow the socket names.
 
 ### Pass a different texture to each function call
 
@@ -210,7 +222,7 @@ Use Graph output in the Preview dock to see these branches. You can use **Light 
 
 **Custom Slang** accepts one function in Properties or via `shadergraph_set_slang`. Click outside the field to apply the signature. Disconnect a wired socket before removing it.
 
-Return `float` through `float4` or `int` through `int3` for a single **Result** socket. For multiple outputs, declare a `void` function with named `out` parameters of those types. Assign each output on every path. The graph calls the function once even when several outputs are connected.
+Return `bool`, `float` through `float4` or `int` through `int3` for a single **Result** socket. For multiple outputs, declare a `void` function with named `out` parameters of those types. Assign each output on every path. The graph calls the function once even when several outputs are connected.
 
 ```hlsl
 void Bands( float2 UV, float Scale, bool Flip, out float3 Color, out float Mask )
@@ -221,11 +233,18 @@ void Bands( float2 UV, float Scale, bool Flip, out float3 Color, out float Mask 
 }
 ```
 
-Inputs accept the same numeric types plus `bool`, `Texture2D`, `TextureCube`, `Texture3D` and `Texture2DArray`. An unwired `float2 UV` uses mesh UVs. A zero mask means false. Connect a matching **Texture** output to pass the resource directly.
+Inputs accept the same types plus `Texture2D`, `TextureCube`, `Texture3D` and `Texture2DArray`. An unwired `float2 UV` uses mesh UVs. A zero mask means false. Connect a matching **Texture** output to pass the resource directly.
 
 Custom Slang reads the source texture in previews. Material image processors run when the texture is built. For a matching preview of an inverted sample, set **Processor** to **None** and use `1.0 - sampleColor` in the function, or pass the texture node's sampled **Result** into a `float4` input.
 
 **Texture Array** samples a 2D array using UV coordinates and a zero-based **Slice**. Each reference can choose its own coordinates and slice. Supply the array by its render attribute name at runtime.
+
+Connect the **Texture** output of a sampler or a Blackboard reference to a matching node to reuse its image.
+
+- **Texture LOD**, **Texture Cube LOD**, **Volume Texture LOD** and **Texture Array LOD** sample a specific **Mip Level**. Zero is full resolution. Unconnected mip levels range from 0 to 11 for volumes and 0 to 15 for other textures. Each node has its own coordinates and sampler settings. You can use these nodes in Position Offset.
+- **Texture2D Size**, **Texture Cube Size**, **Volume Texture Size** and **Texture Array Size** return the selected mip's dimensions in pixels, the size of one texel in UV units and the total number of levels. The array version also returns **Elements**. **Depth** on a volume counts slices at the chosen mip. For a one-pixel horizontal offset, add **Texel Width** to U.
+
+Both operations use whole mip levels. A wired fraction rounds down and levels outside the available chain clamp to the closest level.
 
 **Volume Texture** samples a 3D texture at UVW coordinates. With no wire it samples halfway through the volume using the mesh UVs. Supply the named texture as a render attribute at runtime. The image and default color are for preview.
 
@@ -257,6 +276,8 @@ Use `shadergraph_repair_material_settings` to remove malformed settings while ke
 
 ## Screen coordinates and scene depth
 
+**Scene Color** reads the scene behind a surface or the input to a post-process effect. **Width** and **Height** give the dimensions of the viewport or post-process input in texels. **Texel Width** and **Texel Height** give the UV offset for one pixel along each axis of **Coords**. A surface uses translucent blending while it contains a Scene Color node. Remove the last one to restore its previous blend mode.
+
 **Screen Coordinate** starts in **UV** mode with the top left at (0, 0) and the bottom right at (1, 1). Choose **Center** for a gradient from -1 to 1 across each axis, **Tiled** for repeating squares that keep their shape as the view resizes, or **Pixel** for render target coordinates. **Screen Position** also provides a projective **Raw** output. Divide its XY by its own W to recover viewport UVs.
 
 Leave **Pixel Position** on **Depth** empty to sample the current pixel. To sample elsewhere, connect **Screen Position** XY or **Screen Coordinate** in **Pixel** mode and add an offset in pixels. **Raw** reads the depth buffer directly. **Eye** gives distance along the camera's forward axis in world units, matching **Linear Depth**. **Linear 0-1** divides that distance by the far plane distance and clamps it to the range 0 to 1.
@@ -279,7 +300,7 @@ Use `shadergraph_set_material_group` with a graph path, edit revision and node I
 
 Use `shadergraph_set_parameter_control` with `Auto`, `Slider` or `Color`. A slider accepts `minimum` and `maximum`. Set `axis` to `X`, `Y`, `Z` or `W` to edit one component. Omit it to apply the supplied limits to all components. The same fields work on creation and updates in `shadergraph_build_nodes`. Read `constant.ranges` through `shadergraph_inspect_node` for the limits of each axis. Uniform sliders also report `constant.minimum` and `constant.maximum`.
 
-Use `shadergraph_set_parameter_step` with the graph path, edit revision, node ID and step. Zero restores the default increment. Drag increments and per-component limits apply in Shader Graph. The generated material exposes color pickers and ranges shared by all components.
+Use `shadergraph_set_parameter_step` with the graph path, edit revision, node ID and step. Zero restores the default increment. Exposed Float through Float4 parameters carry their step into the Material Editor. The generated material also exposes color pickers and ranges shared by all components.
 
 To add a comment through MCP, add a `CommentNode` and pass its ID to `shadergraph_set_comment`. Supply any combination of `title`, `description`, `color` and `shrink`. Set `size` only when Shrink is off. You can pass `shrink: false` in the same call. Each dimension can range from 64 to 10,000 canvas units. Omitted fields keep their current values.
 
@@ -325,6 +346,15 @@ Use `ShaderFunction` for a typed expression or a longer Slang body. Its argument
 public static ShaderFunction MixColor() => new( 3,
 	[ShaderInput.Rgb( "A" ), ShaderInput.Rgb( "B", "1" ), new( "Factor", 1, "0.5" )],
 	"return lerp( A, B, saturate( Factor ) );" ) { Channels = "RGB" };
+```
+
+Use `ShaderInput.Texture` to require a `Texture2D`, `TextureCube`, `Texture3D` or `Texture2DArray` resource. The optional `output` name adds a socket that forwards that same resource. For example, this node returns the aspect ratio as **Result** and passes the original image through **Texture**. Using only **Texture** skips the aspect ratio calculation.
+
+```csharp
+[ShaderNode, Category( "Texture" )]
+public static ShaderFunction ImageAspect() => new( 1,
+	[ShaderInput.Texture( "Image", ShaderTextureType.Texture2D, output: "Texture" )],
+	"uint w, h; Image.GetDimensions( w, h ); return float( w ) / h;" );
 ```
 
 Use `ShaderInput.Uv()` for a coordinate input that defaults to the primary UVs. Use `ShaderInput.Description` to explain an input's units or expected range. Outputs use the node summary by default. For a node with several outputs, use `OutputDescriptions = new() { ["X"] = "Radius from the center.", ["Y"] = "Angle in turns." }` to describe each one. The canvas, group pins and MCP share these descriptions. See **Polar Coordinates** in [PatternNodes.cs](Code/Nodes/PatternNodes.cs).

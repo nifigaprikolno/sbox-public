@@ -1,5 +1,4 @@
-﻿using Native;
-using System;
+﻿using System;
 using System.IO;
 
 namespace Editor;
@@ -19,12 +18,6 @@ static class AssetThumbnail
 			FileSystem.ProjectTemporary.CreateDirectory( cacheFolder );
 
 		return fullPath;
-	}
-
-	internal static QPixmap GetAssetThumb( uint assetId )
-	{
-		var asset = AssetSystem.Get( assetId );
-		return GetAssetThumb( asset )?.ptr ?? default;
 	}
 
 	internal static Pixmap GetAssetThumb( Asset asset, bool generateIfNotInCache = true )
@@ -55,14 +48,6 @@ static class AssetThumbnail
 		}
 
 		return asset.CachedThumbnail;
-	}
-
-	internal static void RefreshThumbnail( uint assetId )
-	{
-		var asset = AssetSystem.Get( assetId );
-		if ( asset is null ) return;
-		RenderQueue.RemoveAll( x => x == asset );
-		RenderQueue.Insert( 0, asset );
 	}
 
 	static List<Asset> RenderQueue = new();
@@ -117,17 +102,20 @@ static class AssetThumbnail
 		_ = RenderThumbnailAsync( rendering );
 	}
 
+	// When an asset's files were written, by which a render knows they changed while it ran
+	static (DateTime Source, DateTime Compiled) Written( Asset asset )
+	{
+		static DateTime Time( string path ) => string.IsNullOrEmpty( path ) ? default : File.GetLastWriteTimeUtc( path );
+		return (Time( asset.AbsolutePath ), Time( asset.AbsoluteCompiledPath ));
+	}
+
 	static async Task RenderThumbnailAsync( Asset asset )
 	{
-		//
-		// We always yield when calling this, so it'll be called
-		// in the next frame, instead of RIGHT NOW. This prevents
-		// issues with Qt, where we'd end up with recursive paint
-		// errors and crashes.
-		//
+		// Not right now: this can be called while something's painting
 		await Task.Yield();
 
 		string savedPath = null;
+		var written = Written( asset );
 		try
 		{
 			using ( EditorUtility.DisableTextureStreaming() )
@@ -135,15 +123,15 @@ static class AssetThumbnail
 				await asset.CacheAsync();
 			}
 
+			// What was compiled reloads when its watcher hears of it, and until then this would draw the version before.
+			// Not for long: watchers can be held up by things that have nothing to do with it.
+			for ( RealTimeSince waited = 0; FileWatch.HasPendingChanges && waited < 1.0f; ) await Task.Delay( 10 );
+			written = Written( asset );
+
 			var pix = await RenderAssetThumb( asset );
-			if ( pix != null && pix != asset.AssetType?.Icon256 )
+			if ( written == Written( asset ) && pix != null && pix != asset.AssetType?.Icon256 )
 			{
 				asset.CachedThumbnail = pix;
-
-				if ( asset is NativeAsset nativeAsset )
-				{
-					IAssetPreviewSystem.OnThumbnailGenerated( nativeAsset.native, asset.CachedThumbnail.ptr );
-				}
 
 				var fullPath = GetThumbnailFile( asset, true );
 
@@ -156,6 +144,14 @@ static class AssetThumbnail
 				} );
 				savedPath = fullPath;
 
+				// Panels keep the texture they loaded
+				if ( Texture.Find( $"thumb:{asset.Path}" ) is { IsLoaded: true } shown )
+				{
+					using var bitmap = await Task.Run( () => Bitmap.CreateFromBytes( File.ReadAllBytes( fullPath ) ) );
+					using var texture = bitmap.ToTexture();
+					shown.CopyFrom( texture );
+				}
+
 				EditorEvent.RunInterface<AssetSystem.IEventListener>( x => x.OnAssetThumbGenerated( asset ) );
 			}
 		}
@@ -166,7 +162,13 @@ static class AssetThumbnail
 		finally
 		{
 			rendering = null;
-			if ( requestedFiles.Remove( asset, out var request ) )
+
+			// Requests made while it rendered were ignored, so one for a newer version has to be made again
+			if ( written != Written( asset ) )
+			{
+				QueueThumbBuild( asset );
+			}
+			else if ( requestedFiles.Remove( asset, out var request ) )
 			{
 				request.SetResult( savedPath );
 			}
@@ -224,19 +226,6 @@ static class AssetThumbnail
 			if ( bitmap != null )
 			{
 				return Pixmap.FromBitmap( bitmap );
-			}
-		}
-
-		if ( asset.AssetType.IsGameResource )
-			return null;
-
-		var pix = new Pixmap( 256, 256 );
-
-		if ( asset is NativeAsset nativeAsset )
-		{
-			if ( IAssetPreviewSystem.RenderAssetThumbnail( nativeAsset.native, pix.ptr ) )
-			{
-				return pix;
 			}
 		}
 

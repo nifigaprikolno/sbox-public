@@ -47,6 +47,7 @@ public partial class SceneViewWidget : Widget
 	public Dictionary<int, SceneViewportWidget> _viewports;
 
 	ViewportTools _viewportTools;
+	internal ViewportTools ViewportTools => _viewportTools;
 
 	public SceneViewWidget( SceneEditorSession session, Widget parent ) : base( parent )
 	{
@@ -263,24 +264,24 @@ public partial class SceneViewWidget : Widget
 				}
 			case ViewportLayoutMode.Four:
 				{
-					var verticalA = new LinkableSplitter( Orientation.Vertical, this );
-					verticalA.AddWidget( CreateViewport() );
-					verticalA.AddWidget( CreateViewport() );
-					_splitters.Add( verticalA );
+					var quad = viewportLayout.Add( new Widget( this ) { Layout = Layout.Column() } );
+					var columns = new LinkableSplitter( Orientation.Horizontal, quad );
+					quad.Layout.Add( columns );
 
-					var verticalB = new LinkableSplitter( Orientation.Vertical, this );
-					verticalB.AddWidget( CreateViewport() );
-					verticalB.AddWidget( CreateViewport() );
-					_splitters.Add( verticalB );
+					var left = new LinkableSplitter( Orientation.Vertical, this );
+					left.AddWidget( CreateViewport() );
+					var bottomLeft = CreateViewport();
+					left.AddWidget( bottomLeft );
 
-					var horizontal = new LinkableSplitter( Orientation.Horizontal, this );
-					horizontal.AddWidget( verticalA );
-					horizontal.AddWidget( verticalB );
-					_splitters.Add( horizontal );
-					viewportLayout.Add( horizontal );
+					var right = new LinkableSplitter( Orientation.Vertical, this );
+					right.AddWidget( CreateViewport() );
+					right.AddWidget( CreateViewport() );
 
-					verticalA.LinkWith( verticalB );
-					verticalB.LinkWith( verticalA );
+					columns.AddWidget( left );
+					columns.AddWidget( right );
+					left.LinkWith( right );
+					_splitters.AddRange( [left, right, columns] );
+					_ = new QuadViewHandle( columns, left, right, bottomLeft );
 
 					break;
 				}
@@ -296,8 +297,9 @@ public partial class SceneViewWidget : Widget
 
 file class ViewportToolBar : Widget
 {
+	const int SidebarWidth = 240;
+
 	readonly ScrollArea _sidebar;
-	Layout _toolbar;
 	Layout _footer;
 	readonly SceneViewWidget _sceneViewWidget;
 
@@ -309,14 +311,9 @@ file class ViewportToolBar : Widget
 		Layout.Margin = 0;
 		Layout.Spacing = 0;
 
-		var top = Layout.AddRow();
-		var middle = Layout.AddRow();
-		_footer = Layout.AddRow();
-
-		_toolbar = middle.AddColumn();
-		_sidebar = middle.Add( new ScrollArea( this )
+		_sidebar = Layout.AddColumn( 1 ).Add( new ScrollArea( this )
 		{
-			FixedWidth = 240,
+			FixedWidth = SidebarWidth,
 			FocusMode = FocusMode.None,
 			HorizontalSizeMode = SizeMode.Flexible,
 			VerticalSizeMode = SizeMode.Flexible,
@@ -324,6 +321,7 @@ file class ViewportToolBar : Widget
 			Canvas = new Widget { Layout = Layout.Column() },
 			Visible = false
 		} );
+		_footer = Layout.AddRow();
 	}
 
 	void OnToolChanged()
@@ -334,25 +332,34 @@ file class ViewportToolBar : Widget
 		var rootTool = _sceneViewWidget?.Tools?.CurrentTool;
 		var subTool = _sceneViewWidget?.Tools?.CurrentSubTool;
 
-		_toolbar?.Clear( true );
 		_sidebar.Canvas.Layout.Clear( true );
 		_footer?.Clear( true );
 
-		// Update toolbar contents
-		if ( rootTool?.Tools?.Any() ?? false )
-		{
-			var toolbar = new EditorSubToolBarWidget( rootTool );
-			toolbar.Build();
-			_toolbar.Add( toolbar, 0 );
-		}
-
-		// Update sidebar
+		// Update sidebar. The buttons for the tool's modes are in the viewport (ViewportToolRail).
 		var toolWidget = subTool?.CreateToolSidebar() ?? rootTool?.CreateToolSidebar();
 
-		_sidebar.Visible = toolWidget.IsValid();
+		// The tool's own options are above what its mode has
+		var options = new ToolSidebarWidget { FixedWidth = SidebarWidth, VerticalSizeMode = SizeMode.CanShrink };
+		options.Layout.Margin = new Sandbox.UI.Margin( 8, 8, 8, 0 );
+		if ( rootTool?.CreateToolbarWidget() is { } forTool ) options.Layout.Add( forTool );
+		if ( subTool?.CreateToolbarWidget() is { } forMode ) options.Layout.Add( forMode );
+
+		var hasOptions = options.Children.Any( x => x.IsValid() );
+		if ( hasOptions )
+		{
+			options.Layout.AddSpacingCell( 6 );
+			options.Layout.AddSeparator( true );
+			_sidebar.Canvas.Layout.Add( options );
+		}
+		else
+		{
+			options.Destroy();
+		}
+
+		_sidebar.Visible = hasOptions || toolWidget.IsValid();
 		if ( toolWidget.IsValid() )
 		{
-			toolWidget.FixedWidth = 240;
+			toolWidget.FixedWidth = SidebarWidth;
 			_sidebar.Canvas.Layout.Add( toolWidget );
 		}
 
@@ -360,6 +367,7 @@ file class ViewportToolBar : Widget
 		var footerWidget = subTool?.CreateToolFooter() ?? rootTool?.CreateToolFooter();
 		if ( footerWidget.IsValid() )
 		{
+			footerWidget.FixedWidth = SidebarWidth;
 			_footer.Add( footerWidget );
 		}
 
@@ -385,115 +393,5 @@ file class ViewportToolBar : Widget
 			_selectionHash = selectionHash;
 			OnToolChanged();
 		}
-	}
-}
-
-file class EditorSubToolBarWidget : VerticalToolbarGroup
-{
-	readonly EditorTool _tool;
-
-	public EditorSubToolBarWidget( EditorTool tool ) : base( null, null, null )
-	{
-		_tool = tool;
-		FixedWidth = 32 + 4 + 1;
-		ContentMargins = 1;
-	}
-
-	public override void Build()
-	{
-		Layout.Clear( true );
-
-		if ( _tool == null || _tool.Tools is null || !_tool.Tools.Any() )
-		{
-			FixedWidth = 0;
-			return;
-		}
-
-		Title = DisplayInfo.For( _tool ).Name.ToUpperInvariant() + " MODE";
-
-		foreach ( var subtool in _tool.Tools.Select( x => EditorTypeLibrary.GetType( x.GetType() ) ) )
-		{
-			if ( subtool is null )
-				continue;
-
-			var toolButton = new EditorSubToolButton( subtool, _tool );
-			Layout.Add( toolButton );
-		}
-
-		Layout.AddStretchCell();
-	}
-}
-
-file class EditorSubToolButton : Widget
-{
-	public TypeDescription Type { get; }
-
-	private readonly EditorTool _parent;
-
-	public EditorSubToolButton( TypeDescription type, EditorTool parent = null ) : base( null )
-	{
-		_parent = parent;
-
-		Type = type;
-		FixedSize = 32;
-		Cursor = CursorShape.Finger;
-
-		var title = Type.Title;
-		if ( Type.GetAttribute<AliasAttribute>() is AliasAttribute alias && !string.IsNullOrEmpty( alias.Value.FirstOrDefault() ) )
-		{
-			var keys = EditorShortcuts.GetKeys( alias.Value.FirstOrDefault() );
-			if ( !string.IsNullOrEmpty( keys ) )
-			{
-				title += $" ({keys.Trim().ToUpperInvariant()})";
-			}
-		}
-		ToolTip = $"<b>{title}</b><br>{Type.Description}";
-	}
-
-	public bool IsSelectedMode => _parent?.CurrentTool is not null && Type == EditorTypeLibrary.GetType( _parent?.CurrentTool.GetType() );
-
-	protected override void OnMousePress( MouseEvent e )
-	{
-		if ( e.LeftMouseButton )
-		{
-			Activate();
-		}
-	}
-
-	public void Activate()
-	{
-		if ( _parent is null || _parent.Tools is null )
-			return;
-
-		var tool = _parent.Tools.FirstOrDefault( x => x.GetType() == Type.TargetType );
-		_parent.CurrentTool = tool == _parent.CurrentTool ? null : tool;
-	}
-
-	protected override void OnPaint()
-	{
-		Paint.Antialiasing = true;
-		Paint.TextAntialiasing = true;
-
-		if ( IsSelectedMode )
-		{
-			Paint.ClearPen();
-			Paint.SetBrush( Theme.Blue );
-
-			Paint.DrawRect( LocalRect.Shrink( 1 ), 4 );
-
-			Paint.SetPen( Theme.TextButton );
-		}
-		else
-		{
-			Paint.ClearPen();
-			Paint.SetBrush( Theme.ControlBackground );
-
-			Paint.DrawRect( LocalRect.Shrink( 1 ), 4 );
-
-			Paint.ClearPen();
-			Paint.SetPen( Theme.TextLight );
-		}
-
-		Paint.DrawIcon( LocalRect, Type.Icon, HeaderBarStyle.LargeIconSize, TextFlag.Center );
 	}
 }

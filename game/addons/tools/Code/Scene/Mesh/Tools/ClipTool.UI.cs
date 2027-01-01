@@ -28,13 +28,14 @@ partial class ClipTool
 				var row = group.AddRow();
 				row.Spacing = 4;
 
-				_keepFront = CreateButton( "Keep Front", "hammer/clipper_keep_front.png", null, () => Keep( ClipKeepMode.Front ), true, row );
-				_keepBack = CreateButton( "Keep Back", "hammer/clipper_keep_back.png", null, () => Keep( ClipKeepMode.Back ), true, row );
-				_keepBoth = CreateButton( "Keep Both", "hammer/clipper_keep_both.png", null, () => Keep( ClipKeepMode.Both ), true, row );
+				_keepFront = CreateButton( "Keep Front", "meshtools/clip_tool/keep_front.png", null, () => Keep( ClipKeepMode.Front ), true, row );
+				_keepBack = CreateButton( "Keep Back", "meshtools/clip_tool/keep_back.png", null, () => Keep( ClipKeepMode.Back ), true, row );
+				_keepBoth = CreateButton( "Keep Both", "meshtools/clip_tool/keep_both.png", null, () => Keep( ClipKeepMode.Both ), true, row );
 
 				row.AddSpacingCell( 8 );
 				_rotateLeft = CreateButton( "Rotate 90° counterclockwise around the clip line", "rotate_left", "mesh.clip-rotate-left", RotateLeft, false, row );
 				_rotateRight = CreateButton( "Rotate 90° clockwise around the clip line", "rotate_right", "mesh.clip-rotate-right", RotateRight, false, row );
+				row.AddStretchCell();
 			}
 
 			Layout.AddSpacingCell( 8 );
@@ -51,12 +52,12 @@ partial class ClipTool
 				var row = Layout.AddRow();
 				row.Spacing = 4;
 
-				_applyButton = new Button( "Apply", "done" );
+				_applyButton = new ToolActionButton( "Apply", "done", Theme.Green );
 				_applyButton.Clicked = Apply;
 				_applyButton.ToolTip = ShortcutTip( "Apply", "mesh.clip-apply" );
 				row.Add( _applyButton );
 
-				var cancel = new Button( "Cancel", "close" );
+				var cancel = new ToolActionButton( "Cancel", "close" );
 				cancel.Clicked = Cancel;
 				cancel.ToolTip = ShortcutTip( "Cancel", "mesh.clip-cancel" );
 				row.Add( cancel );

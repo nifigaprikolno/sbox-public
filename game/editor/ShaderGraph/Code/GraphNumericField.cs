@@ -10,7 +10,7 @@ internal sealed class GraphNumericField( GraphDocument document, GraphNode model
 	public bool Missing => input is { IsRequired: true } && !model.HasOverride( input );
 	public int Width => width;
 	public bool IsIndex => input is { IsIndex: true };
-	public bool IsInteger => input is { IsInteger: true };
+	public bool IsInteger => input?.IsInteger ?? model.IsIntegerConstant;
 	public float DragStep => model.Kind == "SubgraphInput" && !IsInteger && !IsBoolean ? model.ParameterStep : Input?.DragStep ?? model.ParameterStep;
 	public string Label => input?.Label ?? "Value";
 	public readonly bool IsBoolean = width == 1 && input != null && document.Describe( model )?.IsBoolean( input.Name, false ) == true;
@@ -44,7 +44,7 @@ internal sealed class GraphNumericField( GraphDocument document, GraphNode model
 		if ( !IsInteger ) return;
 		foreach ( ref var value in values )
 		{
-			value = input.IntegerDisplay?.Invoke( value ) ?? (IsIndex ? MathF.Round( value ) : MathF.Truncate( value ));
+			value = input?.IntegerDisplay?.Invoke( value ) ?? (IsIndex ? MathF.Round( value ) : MathF.Truncate( value ));
 			if ( IsIndex ) value = MathF.Max( 0, value );
 		}
 	}
@@ -55,8 +55,9 @@ internal sealed class GraphNumericField( GraphDocument document, GraphNode model
 		SerializedProperty Bind<T>( Func<ReadOnlySpan<float>, T> read, Action<T> write, Attribute[] attributes = null ) =>
 			EditorTypeLibrary.CreateProperty( Label, Getter( read ), write, attributes );
 		static int Integer( float value ) => int.CreateSaturating( value );
-		float Component( int value ) => Math.Clamp( (float)value, IsIndex ? 0 : int.MinValue, MathF.BitDecrement( int.MaxValue ) );
-		Attribute[] limits = IsIndex ? [new MinMaxAttribute( 0, int.MaxValue )] : null;
+		var max = input?.MaxIndex ?? MathF.BitDecrement( int.MaxValue );
+		float Component( int value ) => Math.Clamp( (float)value, IsIndex ? 0 : int.MinValue, max );
+		Attribute[] limits = IsIndex ? [new MinMaxAttribute( 0, max )] : null;
 		// A legacy fractional grid must stay visible until the user replaces it.
 		if ( Width == 2 && IsIndex )
 		{
